@@ -107,9 +107,12 @@ namespace WSNet2
 
                     closed = true;
 
-                    var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    cts.CancelAfter(SendCloseTimeout);
-                    await client.CloseAsync(WebSocketCloseStatus.NormalClosure, msg, cts.Token);
+                    await WithTimeout(SendCloseTimeout, client.CloseAsync(WebSocketCloseStatus.NormalClosure, msg, ct));
+                }
+                catch
+                {
+                    client.Abort();
+                    throw;
                 }
                 finally
                 {
@@ -292,10 +295,18 @@ namespace WSNet2
             ws.Options.AddSubProtocol("wsnet2");
 
             logger?.Info("connecting to {0}", uri);
-            var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(WSNet2Settings.ConnectTimeoutMilliSec);
             NetworkInformer.OnRoomConnectRequest(room, uri.AbsoluteUri);
-            await ws.ConnectAsync(uri, cts.Token);
+            try
+            {
+                await WithTimeout(WSNet2Settings.ConnectTimeoutMilliSec, ws.ConnectAsync(uri, ct));
+            }
+            catch(TimeoutException)
+            {
+                logger?.Error("timeout: ConnectAsync");
+                ws.Abort();
+                ws.Dispose();
+                throw;
+            }
             SetTcpNoDelay(ws);
 
             logger?.Info("connected");
@@ -371,13 +382,22 @@ namespace WSNet2
                 while (true)
                 {
                     var seg = new ArraySegment<byte>(buf, pos, buf.Length - pos);
-                    var ret = await ws.ReceiveAsync(seg, ct);
+                    var ret = await await WithTimeout(WSNet2Settings.ReceiveTimeoutMilliSec, ws.ReceiveAsync(seg, ct));
 
                     if (ret.MessageType == WebSocketMessageType.Close)
                     {
                         // iOSでごく稀にws.CloseAsync()が返ってこないことがあるので別Taskで実行
                         // Semaphoreを握りっぱなしになるけどこの接続は終了するので基本的には問題ない
-                        Task.Run(async () => await ws.SendClose(ret.CloseStatusDescription, ct));
+                        Task.Run(async () => {
+                            try
+                            {
+                                await ws.SendClose(ret.CloseStatusDescription, ct);
+                            }
+                            catch (Exception e)
+                            {
+                                logger?.Error($"SendClose: {e.Message}");
+                            }
+                        });
 
                         switch (ret.CloseStatus)
                         {
@@ -512,6 +532,24 @@ namespace WSNet2
             var ms = (int)deadline * 1000 / 5;
             return (ms < WSNet2Settings.MinPingIntervalMilliSec) ? WSNet2Settings.MinPingIntervalMilliSec
                 : (ms > WSNet2Settings.MaxPingIntervalMilliSec) ? WSNet2Settings.MaxPingIntervalMilliSec : ms;
+        }
+
+        /// <summary>
+        ///   明示的なタイムアウトを付けてタスクを実行
+        /// </summary>
+        /// <remarks>
+        ///   ネットワーク周りはOS・実装依存でCancellationTokenを渡しても
+        ///   ブロックしたまま返らないことがあるため、Task.Delayで明示的に打ち切る。
+        /// </remarks>
+        private static async Task<T> WithTimeout<T>(int timeoutMilliSec, T task) where T : Task
+        {
+            if (await Task.WhenAny(task, Task.Delay(timeoutMilliSec)) != task)
+            {
+                throw new TimeoutException($"timeout ({timeoutMilliSec}ms)");
+            }
+
+            await task; // 元taskで例外が発生していたらthrowするためawait
+            return task;
         }
 
         /// <summary>
