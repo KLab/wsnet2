@@ -1085,7 +1085,7 @@ namespace WSNet2
                     maxPlayers = info.maxPlayers = ev.MaxPlayers;
                 }
 
-                if (this.clientDeadline != ev.ClientDeadline)
+                if (ev.ClientDeadline > 0 && this.clientDeadline != ev.ClientDeadline)
                 {
                     clientDeadline = this.clientDeadline = ev.ClientDeadline;
                 }
