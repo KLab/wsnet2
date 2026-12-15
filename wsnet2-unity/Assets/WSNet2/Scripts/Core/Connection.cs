@@ -183,7 +183,7 @@ namespace WSNet2
                     return;
                 }
 
-                var cts = CancellationTokenSource.CreateLinkedTokenSource(canceller.Token);
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(canceller.Token);
 
                 // Receiverの中でEvPeerReadyを受け取ったらSender/Pingerを起動する
                 // SenderのTaskをawaitしたいのでこれで受け取る
@@ -300,9 +300,8 @@ namespace WSNet2
             {
                 await WithTimeout(WSNet2Settings.ConnectTimeoutMilliSec, ws.ConnectAsync(uri, ct));
             }
-            catch(TimeoutException)
+            catch (Exception)
             {
-                logger?.Error("timeout: ConnectAsync");
                 ws.Abort();
                 ws.Dispose();
                 throw;
@@ -386,18 +385,7 @@ namespace WSNet2
 
                     if (ret.MessageType == WebSocketMessageType.Close)
                     {
-                        // iOSでごく稀にws.CloseAsync()が返ってこないことがあるので別Taskで実行
-                        // Semaphoreを握りっぱなしになるけどこの接続は終了するので基本的には問題ない
-                        Task.Run(async () => {
-                            try
-                            {
-                                await ws.SendClose(ret.CloseStatusDescription, ct);
-                            }
-                            catch (Exception e)
-                            {
-                                logger?.Error($"SendClose: {e.Message}");
-                            }
-                        });
+                        await ws.SendClose(ret.CloseStatusDescription, ct);
 
                         switch (ret.CloseStatus)
                         {
@@ -543,12 +531,14 @@ namespace WSNet2
         /// </remarks>
         private static async Task<T> WithTimeout<T>(int timeoutMilliSec, T task) where T : Task
         {
-            if (await Task.WhenAny(task, Task.Delay(timeoutMilliSec)) != task)
+            var cts = new CancellationTokenSource();
+            if (await Task.WhenAny(task, Task.Delay(timeoutMilliSec, cts.Token)) != task)
             {
                 throw new TimeoutException($"timeout ({timeoutMilliSec}ms)");
             }
 
             await task; // 元taskで例外が発生していたらthrowするためawait
+            cts.Cancel(); // 正常終了時にTask.Delayも終了させる
             return task;
         }
 
