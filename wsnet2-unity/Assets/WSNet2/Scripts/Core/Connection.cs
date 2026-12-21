@@ -613,5 +613,22 @@ namespace WSNet2
             socket.NoDelay = true;
             logger?.Info("TCP_NODELAY = {0}", socket.NoDelay);
         }
+
+#if UNITY_EDITOR
+        [UnityEditor.InitializeOnEnterPlayMode]
+        static void InitializePlayMode()
+        {
+            UnityEditor.EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+        }
+
+        static void OnPlayModeStateChanged(UnityEditor.PlayModeStateChange state)
+        {
+            if (state == UnityEditor.PlayModeStateChange.ExitingEditMode)
+            {
+                authgen = new AuthDataGenerator();
+                UnityEditor.EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+            }
+        }
+#endif
     }
 }
