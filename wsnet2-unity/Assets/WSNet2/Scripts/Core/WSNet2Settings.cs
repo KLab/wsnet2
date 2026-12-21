@@ -9,7 +9,7 @@
         public static int EvBufInitialSize = 256;
 
         /// <summary>保持できるMsgの数</summary>
-        public static int MsgPoolSize = 16;
+        public static int MsgPoolSize = 128;
 
         /// <summary>各Msgのバッファサイズの初期値</summary>
         public static int MsgBufInitialSize = 256;

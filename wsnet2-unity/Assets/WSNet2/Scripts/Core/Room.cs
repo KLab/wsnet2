@@ -903,6 +903,10 @@ namespace WSNet2
             return rpcId;
         }
 
+        /// <summary>MsgPoolへの投入</summary>
+        /// <remarks>
+        ///   アロケーションゼロにするために引数の数違いをすべて個別に定義する
+        /// </remarks>
         int postMsg<T1>(T1 p1, Func<MsgPool, T1, int> post)
         {
             try
