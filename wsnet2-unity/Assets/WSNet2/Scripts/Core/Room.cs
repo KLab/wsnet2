@@ -15,6 +15,9 @@ namespace WSNet2
         /// <summary>RoomのMasterをRPCの対象に指定</summary>
         public const string[] RPCToMaster = null;
 
+        /// <summary>MsgPoolが溢れたことを示すメッセージのシーケンス番号</summary>
+        public const int ErrMsgSeqNum = -1;
+
         /// <summary>通信タイムアウト時間(秒)
         public uint ClientDeadline { get => clientDeadline; }
 
@@ -123,6 +126,12 @@ namespace WSNet2
         /// </summary>
         /// OnErrorClosed(exception)
         public Action<Exception> OnErrorClosed;
+
+        /// <summary>
+        ///   MsgPoolが溢れた際の通知
+        /// </summary>
+        /// OnMsgPoolOverflow()
+        public Action OnMsgPoolOverflow;
 
         string myId;
         Dictionary<string, object> privateProps;
@@ -565,7 +574,7 @@ namespace WSNet2
                 throw new Exception("message too long");
             }
 
-            return con.msgPool.PostLeave(message);
+            return postMsg(message, static (p, msg) => p.PostLeave(msg));
         }
 
         /// <summary>
@@ -589,9 +598,9 @@ namespace WSNet2
                 throw new Exception($"Player \"{newMaster.Id}\" is not in this room");
             }
 
-            var seqNum = con.msgPool.PostSwitchMaster(newMaster.Id);
+            var seqNum = postMsg(newMaster.Id, static (p, id) =>  p.PostSwitchMaster(id));
 
-            if (onErrorResponse != null)
+            if (seqNum >= 0 && onErrorResponse != null)
             {
                 errorResponseHandler[seqNum] = (ev) =>
                 {
@@ -643,7 +652,7 @@ namespace WSNet2
                 throw new Exception("ChangeRoomProperty is for master only");
             }
 
-            var seqNum = con.msgPool.PostRoomProp(
+            var seqNum = postMsg(
                 visible ?? Visible,
                 joinable ?? Joinable,
                 watchable ?? Watchable,
@@ -651,9 +660,10 @@ namespace WSNet2
                 (ushort)(maxPlayers ?? MaxPlayers),
                 (ushort)(clientDeadline ?? 0),
                 publicProps ?? null,
-                privateProps ?? null);
+                privateProps ?? null,
+                static (p, v, j, w, grp, max, dl, pub, pvt) => p.PostRoomProp(v, j, w, grp, max, dl, pub, pvt));
 
-            if (onErrorResponse != null)
+            if (seqNum >= 0 && onErrorResponse != null)
             {
                 errorResponseHandler[seqNum] = (ev) =>
                 {
@@ -685,9 +695,9 @@ namespace WSNet2
         /// </remarks>
         public int ChangeMyProperty(IDictionary<string, object> props, Action<EvType, IDictionary<string, object>> onErrorResponse = null)
         {
-            var seqNum = con.msgPool.PostClientProp(props);
+            var seqNum = postMsg(props, static (p, props) => p.PostClientProp(props));
 
-            if (onErrorResponse != null)
+            if (seqNum >= 0 && onErrorResponse != null)
             {
                 errorResponseHandler[seqNum] = (ev) =>
                 {
@@ -732,9 +742,9 @@ namespace WSNet2
                 throw new Exception($"Player \"{target.Id}\" is not in this room");
             }
 
-            var seqNum = con.msgPool.PostKick(target.Id, message);
+            var seqNum = postMsg(target.Id, message, static (p, id, msg) => p.PostKick(id, msg));
 
-            if (onErrorResponse != null)
+            if (seqNum >= 0 && onErrorResponse != null)
             {
                 errorResponseHandler[seqNum] = (ev) =>
                 {
@@ -750,135 +760,135 @@ namespace WSNet2
         /// </summary>
         public int RPC(Action<string> rpc, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), targets);
+            return postMsg(getRpcId(rpc), targets, static (p, id, tgt) => p.PostRPC(id, tgt));
         }
         public int RPC(Action<string, bool> rpc, bool param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, sbyte> rpc, sbyte param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, byte> rpc, byte param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, char> rpc, char param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, short> rpc, short param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, ushort> rpc, ushort param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, int> rpc, int param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, uint> rpc, uint param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, long> rpc, long param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, ulong> rpc, ulong param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, float> rpc, float param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, double> rpc, double param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, string> rpc, string param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC<T>(Action<string, T> rpc, T param, params string[] targets) where T : class, IWSNet2Serializable
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, List<object>> rpc, List<object> param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, object[]> rpc, object[] param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC<T>(Action<string, List<T>> rpc, List<T> param, params string[] targets) where T : class, IWSNet2Serializable
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC<T>(Action<string, T[]> rpc, T[] param, params string[] targets) where T : class, IWSNet2Serializable
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, Dictionary<string, object>> rpc, Dictionary<string, object> param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, bool[]> rpc, bool[] param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, sbyte[]> rpc, sbyte[] param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, byte[]> rpc, byte[] param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, char[]> rpc, char[] param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, short[]> rpc, short[] param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, ushort[]> rpc, ushort[] param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, int[]> rpc, int[] param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, uint[]> rpc, uint[] param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, long[]> rpc, long[] param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, ulong[]> rpc, ulong[] param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, float[]> rpc, float[] param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, double[]> rpc, double[] param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
         public int RPC(Action<string, string[]> rpc, string[] param, params string[] targets)
         {
-            return con.msgPool.PostRPC(getRpcId(rpc), param, targets);
+            return postMsg(getRpcId(rpc), param, targets, static (p, id, prm, tgt) => p.PostRPC(id, prm, tgt));
         }
 
         private byte getRpcId(Delegate rpc)
@@ -891,6 +901,65 @@ namespace WSNet2
             }
 
             return rpcId;
+        }
+
+        /// <summary>MsgPoolへの投入</summary>
+        /// <remarks>
+        ///   アロケーションゼロにするために引数の数違いをすべて個別に定義する
+        /// </remarks>
+        int postMsg<T1>(T1 p1, Func<MsgPool, T1, int> post)
+        {
+            try
+            {
+                return post(con.msgPool, p1);
+            }
+            catch (MsgPool.FullException e)
+            {
+                logger?.Error(e.Message);
+                callbackPool.Add(() => OnMsgPoolOverflow?.Invoke());
+                return ErrMsgSeqNum;
+            }
+        }
+        int postMsg<T1, T2>(T1 p1, T2 p2, Func<MsgPool, T1, T2, int> post)
+        {
+            try
+            {
+                return post(con.msgPool, p1, p2);
+            }
+            catch (MsgPool.FullException e)
+            {
+                logger?.Error(e.Message);
+                callbackPool.Add(() => OnMsgPoolOverflow?.Invoke());
+                return ErrMsgSeqNum;
+            }
+        }
+        int postMsg<T1, T2, T3>(T1 p1, T2 p2, T3 p3, Func<MsgPool, T1, T2, T3, int> post)
+        {
+            try
+            {
+                return post(con.msgPool, p1, p2, p3);
+            }
+            catch (MsgPool.FullException e)
+            {
+                logger?.Error(e.Message);
+                callbackPool.Add(() => OnMsgPoolOverflow?.Invoke());
+                return ErrMsgSeqNum;
+            }
+        }
+        int postMsg<T1, T2, T3, T4, T5, T6, T7, T8>(
+            T1 p1, T2 p2, T3 p3, T4 p4, T5 p5, T6 p6, T7 p7, T8 p8,
+            Func<MsgPool, T1, T2, T3, T4, T5, T6, T7, T8, int> post)
+        {
+            try
+            {
+                return post(con.msgPool, p1, p2, p3, p4, p5, p6, p7, p8);
+            }
+            catch (MsgPool.FullException e)
+            {
+                logger?.Error(e.Message);
+                callbackPool.Add(() => OnMsgPoolOverflow?.Invoke());
+                return ErrMsgSeqNum;
+            }
         }
 
         internal void handleError(Exception e)
