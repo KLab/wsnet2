@@ -367,7 +367,9 @@ namespace WSNet2
         {
             if (state == UnityEditor.PlayModeStateChange.ExitingEditMode)
             {
+#if DEBUG
                 callback = null;
+#endif
                 UnityEditor.EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
             }
         }
