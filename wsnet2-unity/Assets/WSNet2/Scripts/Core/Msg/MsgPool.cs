@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Threading;
@@ -28,20 +27,11 @@ namespace WSNet2
             }
         }
 
+        readonly object mu = new object();
+
         int sequenceNum;
         int tookSeqNum;
         SerialWriter[] pool;
-
-        ///<summary>PoolにMsgが追加されたフラグ</summary>
-        /// <remarks>
-        ///   <para>
-        ///     msgPoolにAdd*したあとTryAdd(true)する。
-        ///     送信ループがTake()で待機しているので、Addされたら動き始める。
-        ///     サイズ=1にしておくことで、送信前に複数回Addされても1度のループで送信される。
-        ///   </para>
-        /// </remarks>
-        BlockingCollection<bool> hasMsg;
-
         HMAC hmac;
 
         /// <summary>
@@ -59,40 +49,7 @@ namespace WSNet2
                 pool[i] = WSNet2Serializer.NewWriter(initialBufSize);
             }
 
-            hasMsg = new BlockingCollection<bool>(1);
-
             this.hmac = hmac;
-        }
-
-        /// <summary>
-        ///   Msgが来るまで待つ
-        /// </summary>
-        /// <returns>
-        ///   ctがキャンセルされている古いSenderから呼ばれていたときはfalse
-        /// </returns>
-        /// <remarks>
-        ///   <para>
-        ///     スレッドをブロックする
-        ///   </para>
-        /// </remarks>
-        public bool Wait(CancellationToken ct)
-        {
-            _ = hasMsg.Take(ct);
-
-            if (ct.IsCancellationRequested)
-            {
-                // 古いConnectionから呼ばれていたとき、hasMsgを戻してfalseを返す
-                hasMsg.TryAdd(true);
-                return false;
-            }
-
-            return true;
-        }
-
-        /// <summary>Msgが存在することを通知</summary>
-        public void Notify()
-        {
-            hasMsg.TryAdd(true);
         }
 
         /// <summary>
@@ -105,22 +62,33 @@ namespace WSNet2
         ///   </para>
         /// </remarks>
         /// <param name="seqNum">取得するMsgの通し番号</param>
-        /// <return>
+        /// <returns>
         ///   seqNum番目のMsgのバイト列。
-        ///   まだ生成されていない番号のときはnull。
-        ///   もうバッファから落ちた古い番号のときは例外を投げる。
-        /// </return>
-        public ArraySegment<byte>? Take(int seqNum)
+        ///   ctキャンセルや、バッファから落ちた古い番号のときは例外を投げる。
+        /// </returns>
+        public ArraySegment<byte> Take(int seqNum, CancellationToken ct)
         {
-            lock (this)
+            // ctキャンセル時にMonitor.Waitから抜ける
+            using var reg = ct.Register(() => { lock (mu) { Monitor.PulseAll(mu); } });
+
+            lock (mu)
             {
+                while (true)
+                {
+                    // 新しいmsgがみつかるまでループ
+
+                    ct.ThrowIfCancellationRequested();
+                    if (seqNum <= sequenceNum)
+                    {
+                        break;
+                    }
+
+                    Monitor.Wait(mu); // Pulseされるまでmuを開放して待つ
+                }
+
                 if (sequenceNum - pool.Length >= seqNum)
                 {
                     throw new Exception($"Msg too old: {seqNum}, {sequenceNum - pool.Length}");
-                }
-                if (seqNum > sequenceNum)
-                {
-                    return null;
                 }
 
                 tookSeqNum = seqNum;
@@ -133,7 +101,7 @@ namespace WSNet2
         /// </summary>
         public int PostLeave(string message)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeMsgType(MsgType.Leave);
                 writer.Write(message);
@@ -147,7 +115,7 @@ namespace WSNet2
         /// </summary>
         public int PostSwitchMaster(string newMasterId)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeMsgType(MsgType.SwitchMaster);
                 writer.Write(newMasterId);
@@ -167,7 +135,7 @@ namespace WSNet2
             IDictionary<string, object> publicProps,
             IDictionary<string, object> privateProps)
         {
-            lock (this)
+            lock (mu)
             {
                 var flags = (byte)((visible ? 1 : 0) + (joinable ? 2 : 0) + (watchable ? 4 : 0));
 
@@ -188,7 +156,7 @@ namespace WSNet2
         /// </summary>
         public int PostClientProp(IDictionary<string, object> props)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeMsgType(MsgType.ClientProp);
                 writer.Write(props);
@@ -202,7 +170,7 @@ namespace WSNet2
         /// </summary>
         public int PostKick(string targetId, string message)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeMsgType(MsgType.Kick);
                 writer.Write(targetId);
@@ -217,7 +185,7 @@ namespace WSNet2
         /// </summary>
         public int PostRPC(byte id, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.AppendHMAC(hmac);
@@ -226,7 +194,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, bool param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -236,7 +204,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, sbyte param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -246,7 +214,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, byte param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -256,7 +224,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, char param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -266,7 +234,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, short param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -276,7 +244,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, ushort param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -286,7 +254,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, int param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -296,7 +264,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, uint param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -306,7 +274,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, long param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -316,7 +284,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, ulong param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -326,7 +294,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, float param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -336,7 +304,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, double param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -346,7 +314,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, string param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -356,7 +324,7 @@ namespace WSNet2
         }
         public int PostRPC<T>(byte id, T param, string[] targets) where T : class, IWSNet2Serializable
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -366,7 +334,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, IEnumerable param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -376,7 +344,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, IDictionary<string, object> param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -386,7 +354,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, bool[] param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -396,7 +364,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, sbyte[] param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -406,7 +374,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, byte[] param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -416,7 +384,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, char[] param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -426,7 +394,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, short[] param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -436,7 +404,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, ushort[] param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -446,7 +414,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, int[] param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -456,7 +424,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, uint[] param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -466,7 +434,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, long[] param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -476,7 +444,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, ulong[] param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -486,7 +454,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, float[] param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -496,7 +464,7 @@ namespace WSNet2
         }
         public int PostRPC(byte id, double[] param, string[] targets)
         {
-            lock (this)
+            lock (mu)
             {
                 var writer = writeRPCHeader(id, targets);
                 writer.Write(param);
@@ -530,7 +498,6 @@ namespace WSNet2
         private SerialWriter writeMsgType(MsgType msgType)
         {
             incrementSeqNum();
-            hasMsg.TryAdd(true);
             var writer = pool[sequenceNum % pool.Length];
             writer.Reset();
             writer.Put8((int)msgType);
@@ -543,6 +510,9 @@ namespace WSNet2
         /// </summary>
         /// <remarks>
         ///   <para>
+        ///     かならずlock(mu)した状態で呼ぶ
+        ///   </para>
+        ///   <para>
         ///     直前にTakeされた場所を上書きいてしまう場合は例外を送出
         ///   </para>
         /// </remarks>
@@ -553,6 +523,7 @@ namespace WSNet2
                 throw new FullException(tookSeqNum, sequenceNum);
             }
 
+            Monitor.PulseAll(mu);
             sequenceNum++;
         }
 
