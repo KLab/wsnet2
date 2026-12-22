@@ -5,8 +5,8 @@ RUN apt-get update && apt-get install -y wget make unzip && \
   wget -O /wait-for-it.sh https://github.com/vishnubob/wait-for-it/raw/master/wait-for-it.sh > /dev/null 2>&1 && \
   chmod +x /wait-for-it.sh
 
-ARG go_ver="1.23.4"
-ARG protoc_ver="29.2"
+ARG go_ver="1.27.5"
+ARG protoc_ver="37.1"
 
 ENV PATH=/root/go/bin:/go/bin:$PATH
 

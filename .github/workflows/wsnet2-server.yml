@@ -27,17 +27,17 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v4
+      - uses: actions/setup-go@v7
         with:
           go-version-file: "server/go.mod"
           cache: true
           cache-dependency-path: "server/go.sum"
 
-      - uses: arduino/setup-protoc@v2
+      - uses: arduino/setup-protoc@v3
         with:
-          version: '24.x'
+          version: '37.x'
 
       - name: Build
         run: make all
@@ -62,7 +62,7 @@ jobs:
       run:
         working-directory: server
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
       - run: docker compose run --rm builder make all
 

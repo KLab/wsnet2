@@ -15,17 +15,17 @@ jobs:
       run:
         working-directory: wsnet2-dashboard/backend
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v4
+      - uses: actions/setup-go@v7
         with:
           go-version-file: "wsnet2-dashboard/backend/go-binary/go.mod"
           cache: true
           cache-dependency-path: "wsnet2-dashboard/backend/go-binary/go.sum"
 
-      - uses: arduino/setup-protoc@v2
+      - uses: arduino/setup-protoc@v3
         with:
-          version: '24.x'
+          version: '37.x'
 
       - run: make -C ../../server generate
 
