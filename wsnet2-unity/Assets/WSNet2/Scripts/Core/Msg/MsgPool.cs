@@ -16,6 +16,17 @@ namespace WSNet2
     /// </remarks>
     class MsgPool
     {
+        public class FullException : Exception
+        {
+            public int tookSeqNum { get; }
+            public int sequenceNum { get; }
+            public FullException(int tookSeqNum, int sequenceNum) : base($"MsgPool full: {tookSeqNum}..{sequenceNum}")
+            {
+                this.tookSeqNum = tookSeqNum;
+                this.sequenceNum = sequenceNum;
+            }
+        }
+
         readonly object mu = new object();
 
         int sequenceNum;
@@ -509,7 +520,7 @@ namespace WSNet2
         {
             if (sequenceNum + 1 >= tookSeqNum + pool.Length)
             {
-                throw new Exception($"MsgPool full: {tookSeqNum}..{sequenceNum}");
+                throw new FullException(tookSeqNum, sequenceNum);
             }
 
             Monitor.PulseAll(mu);

@@ -356,6 +356,23 @@ namespace WSNet2
         }
 #endif
 
+#if UNITY_EDITOR
+        [UnityEditor.InitializeOnEnterPlayMode]
+        static void InitializePlayMode()
+        {
+            UnityEditor.EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+        }
+
+        static void OnPlayModeStateChanged(UnityEditor.PlayModeStateChange state)
+        {
+            if (state == UnityEditor.PlayModeStateChange.ExitingEditMode)
+            {
+                callback = null;
+                UnityEditor.EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+            }
+        }
+#endif
+
         /// <summary>
         ///   通知を受け取るCallbackを設定
         /// </summary>

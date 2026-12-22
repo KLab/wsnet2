@@ -92,6 +92,25 @@ namespace WSNet2
             registeredTypes[t] = classID;
             readFuncs[classID] = (reader, obj) => reader.ReadObject<T>(obj as T);
         }
+
+#if UNITY_EDITOR
+        [UnityEditor.InitializeOnEnterPlayMode]
+        static void InitializePlayMode()
+        {
+            UnityEditor.EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+        }
+
+        static void OnPlayModeStateChanged(UnityEditor.PlayModeStateChange state)
+        {
+            if (state == UnityEditor.PlayModeStateChange.ExitingEditMode)
+            {
+                registeredTypes = new Hashtable();
+                readFuncs = new ReadFunc[256];
+                writer = null;
+                UnityEditor.EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+            }
+        }
+#endif
     }
 
     /// <summary>

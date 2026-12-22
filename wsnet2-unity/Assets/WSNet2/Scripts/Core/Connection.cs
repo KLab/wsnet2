@@ -107,9 +107,12 @@ namespace WSNet2
 
                     closed = true;
 
-                    var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    cts.CancelAfter(SendCloseTimeout);
-                    await client.CloseAsync(WebSocketCloseStatus.NormalClosure, msg, cts.Token);
+                    await WithTimeout(SendCloseTimeout, client.CloseAsync(WebSocketCloseStatus.NormalClosure, msg, ct));
+                }
+                catch
+                {
+                    client.Abort();
+                    throw;
                 }
                 finally
                 {
@@ -180,7 +183,7 @@ namespace WSNet2
                     return;
                 }
 
-                var cts = CancellationTokenSource.CreateLinkedTokenSource(canceller.Token);
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(canceller.Token);
 
                 // Receiverの中でEvPeerReadyを受け取ったらSender/Pingerを起動する
                 // SenderのTaskをawaitしたいのでこれで受け取る
@@ -292,10 +295,17 @@ namespace WSNet2
             ws.Options.AddSubProtocol("wsnet2");
 
             logger?.Info("connecting to {0}", uri);
-            var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(WSNet2Settings.ConnectTimeoutMilliSec);
             NetworkInformer.OnRoomConnectRequest(room, uri.AbsoluteUri);
-            await ws.ConnectAsync(uri, cts.Token);
+            try
+            {
+                await WithTimeout(WSNet2Settings.ConnectTimeoutMilliSec, ws.ConnectAsync(uri, ct));
+            }
+            catch (Exception)
+            {
+                ws.Abort();
+                ws.Dispose();
+                throw;
+            }
             SetTcpNoDelay(ws);
 
             logger?.Info("connected");
@@ -371,13 +381,11 @@ namespace WSNet2
                 while (true)
                 {
                     var seg = new ArraySegment<byte>(buf, pos, buf.Length - pos);
-                    var ret = await ws.ReceiveAsync(seg, ct);
+                    var ret = await await WithTimeout(WSNet2Settings.ReceiveTimeoutMilliSec, ws.ReceiveAsync(seg, ct));
 
                     if (ret.MessageType == WebSocketMessageType.Close)
                     {
-                        // iOSでごく稀にws.CloseAsync()が返ってこないことがあるので別Taskで実行
-                        // Semaphoreを握りっぱなしになるけどこの接続は終了するので基本的には問題ない
-                        Task.Run(async () => await ws.SendClose(ret.CloseStatusDescription, ct));
+                        await ws.SendClose(ret.CloseStatusDescription, ct);
 
                         switch (ret.CloseStatus)
                         {
@@ -502,6 +510,26 @@ namespace WSNet2
         }
 
         /// <summary>
+        ///   明示的なタイムアウトを付けてタスクを実行
+        /// </summary>
+        /// <remarks>
+        ///   ネットワーク周りはOS・実装依存でCancellationTokenを渡しても
+        ///   ブロックしたまま返らないことがあるため、Task.Delayで明示的に打ち切る。
+        /// </remarks>
+        private static async Task<T> WithTimeout<T>(int timeoutMilliSec, T task) where T : Task
+        {
+            var cts = new CancellationTokenSource();
+            if (await Task.WhenAny(task, Task.Delay(timeoutMilliSec, cts.Token)) != task)
+            {
+                throw new TimeoutException($"timeout ({timeoutMilliSec}ms)");
+            }
+
+            await task; // 元taskで例外が発生していたらthrowするためawait
+            cts.Cancel(); // 正常終了時にTask.Delayも終了させる
+            return task;
+        }
+
+        /// <summary>
         /// TCP_NODELAYを有効にする
         /// </summary>
         /// UnityのC# (.NET Framework/.NET Standard 2.1) ではデフォルト無効のため。
@@ -547,5 +575,22 @@ namespace WSNet2
             socket.NoDelay = true;
             logger?.Info("TCP_NODELAY = {0}", socket.NoDelay);
         }
+
+#if UNITY_EDITOR
+        [UnityEditor.InitializeOnEnterPlayMode]
+        static void InitializePlayMode()
+        {
+            UnityEditor.EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+        }
+
+        static void OnPlayModeStateChanged(UnityEditor.PlayModeStateChange state)
+        {
+            if (state == UnityEditor.PlayModeStateChange.ExitingEditMode)
+            {
+                authgen = new AuthDataGenerator();
+                UnityEditor.EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
+            }
+        }
+#endif
     }
 }
