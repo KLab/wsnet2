@@ -42,7 +42,7 @@ src/plugins/binary.wasm: ../../server/binary/*.go go-binary/* $(pb.go)
 	cd go-binary && GOOS=js GOARCH=wasm go build -o ../$@
 
 src/plugins/wasm_exec.js:
-	cp "$(shell go env GOROOT)/misc/wasm/wasm_exec.js" $@
+	cp "$(shell go env GOROOT)/lib/wasm/wasm_exec.js" $@
 
 %.pb.go: %.proto
 	$(MAKE) -C ../../server generate
