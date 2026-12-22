@@ -217,6 +217,18 @@ func (sv *LobbyService) authUser(h header) (string, error) {
 	return appKey, nil
 }
 
+// validateClientId : 入室者のIDが認証済みのユーザIDと一致することを確認する.
+// 認証データが保証するのはヘッダのuserIdだけなので、bodyのClientInfoで他人のIDを名乗れないようにする.
+func validateClientId(h header, info *pb.ClientInfo) error {
+	if info == nil {
+		return xerrors.Errorf("no client info: user=%q", h.userId)
+	}
+	if info.Id != h.userId {
+		return xerrors.Errorf("client id mismatch: user=%q client=%q", h.userId, info.Id)
+	}
+	return nil
+}
+
 // 部屋を作成する
 // Method: POST
 // Path: /rooms
@@ -241,6 +253,12 @@ func (sv *LobbyService) handleCreateRoom(w http.ResponseWriter, r *http.Request)
 		renderErrorResponse(w, "Failed to read request body", http.StatusBadRequest, err, logger)
 		return
 	}
+
+	if err := validateClientId(h, param.ClientInfo); err != nil {
+		renderErrorResponse(w, "Invalid client id", http.StatusBadRequest, err, logger)
+		return
+	}
+
 	macKey, err := auth.DecryptMACKey(appKey, param.EncMACKey)
 	if err != nil {
 		renderErrorResponse(w, "Failed to read MAC Key", http.StatusBadRequest, err, logger)
@@ -306,6 +324,11 @@ func (sv *LobbyService) handleJoinRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := validateClientId(h, param.ClientInfo); err != nil {
+		renderErrorResponse(w, "Invalid client id", http.StatusBadRequest, err, logger)
+		return
+	}
+
 	macKey, err := auth.DecryptMACKey(appKey, param.EncMACKey)
 	if err != nil {
 		renderErrorResponse(w, "Failed to read MAC Key", http.StatusBadRequest, err, logger)
@@ -351,6 +374,11 @@ func (sv *LobbyService) handleJoinRoomByNumber(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	if err := validateClientId(h, param.ClientInfo); err != nil {
+		renderErrorResponse(w, "Invalid client id", http.StatusBadRequest, err, logger)
+		return
+	}
+
 	macKey, err := auth.DecryptMACKey(appKey, param.EncMACKey)
 	if err != nil {
 		renderErrorResponse(w, "Failed to read MAC Key", http.StatusBadRequest, err, logger)
@@ -393,6 +421,11 @@ func (sv *LobbyService) handleJoinRoomAtRandom(w http.ResponseWriter, r *http.Re
 	err = msgpackDecode(r.Body, &param)
 	if err != nil {
 		renderErrorResponse(w, "Failed to read request body", http.StatusBadRequest, err, logger)
+		return
+	}
+
+	if err := validateClientId(h, param.ClientInfo); err != nil {
+		renderErrorResponse(w, "Invalid client id", http.StatusBadRequest, err, logger)
 		return
 	}
 
@@ -558,6 +591,11 @@ func (sv *LobbyService) handleWatchRoom(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if err := validateClientId(h, param.ClientInfo); err != nil {
+		renderErrorResponse(w, "Invalid client id", http.StatusBadRequest, err, logger)
+		return
+	}
+
 	macKey, err := auth.DecryptMACKey(appKey, param.EncMACKey)
 	if err != nil {
 		renderErrorResponse(w, "Failed to read MAC Key", http.StatusBadRequest, err, logger)
@@ -600,6 +638,11 @@ func (sv *LobbyService) handleWatchRoomByNumber(w http.ResponseWriter, r *http.R
 	err = msgpackDecode(r.Body, &param)
 	if err != nil {
 		renderErrorResponse(w, "Failed to read request body", http.StatusBadRequest, err, logger)
+		return
+	}
+
+	if err := validateClientId(h, param.ClientInfo); err != nil {
+		renderErrorResponse(w, "Invalid client id", http.StatusBadRequest, err, logger)
 		return
 	}
 

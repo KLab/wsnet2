@@ -15,6 +15,7 @@ POST /rooms
 | レスポンスのmsgpackエンコード失敗 | InternalServerError | - | lobby/service/api.go: renderResponse() | - |
 | ユーザ認証失敗 | Unauthorized | - | lobby/service/api.go: LobbyService.authUser() | - |
 | リクエストbodyのmsgpackデコード失敗 | BadRequest | - | lobby/service/api.go: handleCreateRoom() | - |
+| ClientInfoが無い、またはIDが認証ユーザと不一致 | BadRequest | - | lobby/service/api.go: validateClientId() | - |
 | appIdのAppが無い | InternalServerError | - | lobby/room.go: RoomService.Create() | ユーザ認証失敗しているはずなので起こらない |
 | gameサーバ取得失敗 | InternalServerError | - | lobby/game_cache.go: GameCache.Rand() | 生きているgameが見つからない |
 | gRPC ClientをPoolから取得失敗 | InternalServerError | - | lobby/room.go: RoomService.Create() | - |
@@ -39,6 +40,7 @@ POST /rooms/join/number/{roomNumber}
 | レスポンスのmsgpackエンコード失敗 | InternalServerError | - | lobby/service/api.go: renderResponse() | - |
 | ユーザ認証失敗 | Unauthorized | - | lobby/service/api.go: LobbyService.authUser() | - |
 | リクエストbodyのmsgpackデコード失敗 | BadRequest | - | lobby/service/api.go: handleCreateRoom() | - |
+| ClientInfoが無い、またはIDが認証ユーザと不一致 | BadRequest | - | lobby/service/api.go: validateClientId() | - |
 | RoomIDが空 | BadRequest | - | lobby/service/api.go: handleJoinRoom() | - |
 | RoomNumberが空または0 | BadRequest | - | lobby/service/api.go: handleJoinRoomByNumber() | - |
 | appIdのAppが無い | InternalServerError | - | lobby/room.go: RoomService.JoinBy{Id,Number}() | ユーザ認証失敗しているはずなので起こらない |
@@ -67,6 +69,7 @@ POST /rooms/join/random/{searchGroup}
 | レスポンスのmsgpackエンコード失敗 | InternalServerError | - | lobby/service/api.go: renderResponse() | - |
 | ユーザ認証失敗 | Unauthorized | - | lobby/service/api.go: LobbyService.authUser() | - |
 | リクエストbodyのmsgpackデコード失敗 | BadRequest | - | lobby/service/api.go: handleJoinAtRandom() | - |
+| ClientInfoが無い、またはIDが認証ユーザと不一致 | BadRequest | - | lobby/service/api.go: validateClientId() | - |
 | タイムアウト | InternalServerError | - | lobby/room.go: RoomService.JoinAtRandom() | lobby側で設定したタイムアウト |
 | GameCacheからの取得失敗 | InternalServerError | - | lobby/room_cache.go: roomCacheQuery.do() | - |
 | Player PropsのUnmarshal失敗 | BadRequest | InvalidArgument | game/client.go: newClient() | - |
@@ -116,6 +119,7 @@ POST /rooms/watch/number/{roomNumber}
 | レスポンスのmsgpackエンコード失敗 | InternalServerError | - | lobby/service/api.go: renderResponse() | - |
 | ユーザ認証失敗 | Unauthorized | - | lobby/service/api.go: LobbyService.authUser() | - |
 | リクエストbodyのmsgpackデコード失敗 | BadRequest | - | lobby/service/api.go: handleWatchRoom{,ByRoomNumber}() | - |
+| ClientInfoが無い、またはIDが認証ユーザと不一致 | BadRequest | - | lobby/service/api.go: validateClientId() | - |
 | RoomIDが空 | BadRequest | - | lobby/service/api.go: handleWatchRoom() | - |
 | RoomNumberが空または0 | BadRequest | - | lobby/service/api.go: handleWatchRoomByNumber() | - |
 | appIdのAppが無い | InternalServerError | - | lobby/room.go: RoomService.WatchBy{Id,Number}() | ユーザ認証失敗しているはずなので起こらない |
