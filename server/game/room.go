@@ -2,6 +2,8 @@ package game
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -50,9 +52,11 @@ type Room struct {
 	chRoomInfo   chan struct{}
 	mRoomInfo    sync.Mutex // used by updateRoomInfo
 	lastRoomInfo *pb.RoomInfo
+	lastFilter   *memberFilter // DB未反映のmemberFilter. 無ければnil
+	filterRev    uint32        // muClientsのロック中に更新する
 }
 
-func NewRoom(ctx context.Context, repo *Repository, info *pb.RoomInfo, masterInfo *pb.ClientInfo, macKey string, deadlineSec uint32, conf *config.GameConf, logger log.Logger) (*Room, *JoinedInfo, ErrorWithCode) {
+func NewRoom(ctx context.Context, repo *Repository, info *pb.RoomInfo, masterInfo *pb.ClientInfo, macKey string, blocked []string, deadlineSec uint32, conf *config.GameConf, logger log.Logger) (*Room, *JoinedInfo, ErrorWithCode) {
 	pubProps, iProps, err := common.InitProps(info.PublicProps)
 	if err != nil {
 		return nil, nil, WithCode(xerrors.Errorf("PublicProps unmarshal error: %w", err), codes.InvalidArgument)
@@ -98,7 +102,7 @@ func NewRoom(ctx context.Context, repo *Repository, info *pb.RoomInfo, masterInf
 		return nil, nil, WithCode(
 			xerrors.Errorf("write msg timeout or context done: room=%v client=%v", r.Id, masterInfo.Id),
 			codes.DeadlineExceeded)
-	case r.msgCh <- &MsgCreate{masterInfo, macKey, jch, ech}:
+	case r.msgCh <- &MsgCreate{masterInfo, macKey, blocked, jch, ech}:
 	}
 
 	select {
@@ -232,6 +236,7 @@ func (r *Room) removePlayer(c *Client, cause string, logmsg PlayerLogMsg) {
 	}
 
 	r.RoomInfo.Players = uint32(len(r.players))
+	r.updateMemberFilter()
 	r.updateRoomInfo()
 
 	r.broadcast(binary.NewEvLeft(string(cid), r.master.Id, cause))
@@ -260,6 +265,8 @@ func (r *Room) roomInfoUpdater() {
 
 				r.mRoomInfo.Lock()
 				ri := r.lastRoomInfo
+				filter := r.lastFilter
+				r.lastFilter = nil
 				select {
 				case <-r.chRoomInfo:
 				default:
@@ -267,6 +274,12 @@ func (r *Room) roomInfoUpdater() {
 				r.mRoomInfo.Unlock()
 
 				r.repo.updateRoomInfo(ri, conn, r.logger)
+				if filter != nil {
+					if err := r.repo.updateMemberFilter(context.Background(), conn, filter); err != nil {
+						r.logger.Errorf("roomInfoUpdater: %v: %+v", r.Id, err)
+						r.restoreMemberFilter(filter)
+					}
+				}
 				conn.Close()
 				break
 			}
@@ -283,6 +296,46 @@ func (r *Room) updateRoomInfo() {
 	case r.chRoomInfo <- struct{}{}:
 	default:
 	}
+}
+
+// updateMemberFilter : Playerの入退室や拒否リストの変更をDBに反映する.
+// muClients のロックを取得してから呼び出し、その後updateRoomInfoを呼ぶこと.
+func (r *Room) updateMemberFilter() {
+	blocked := make(clientIdSet)
+	for _, p := range r.players {
+		maps.Copy(blocked, p.blocked)
+	}
+	r.filterRev++
+
+	r.mRoomInfo.Lock()
+	defer r.mRoomInfo.Unlock()
+	r.lastFilter = &memberFilter{
+		RoomID:  r.Id,
+		HostID:  r.HostId,
+		Rev:     r.filterRev,
+		Players: slices.Clone(r.masterOrder), // DB反映は別goroutineで行われるため複製する
+		Blocked: blocked.list(),
+	}
+}
+
+// restoreMemberFilter : DB反映に失敗したものを戻し、次回の更新時に再度反映する.
+func (r *Room) restoreMemberFilter(filter *memberFilter) {
+	r.mRoomInfo.Lock()
+	defer r.mRoomInfo.Unlock()
+	if r.lastFilter == nil {
+		r.lastFilter = filter
+	}
+}
+
+// isBlocked : 入室・観戦しようとしているユーザと部屋にいるPlayerの間に拒否関係があるか.
+// muClients のロックを取得してから呼び出す.
+func (r *Room) isBlocked(id ClientID, blocked clientIdSet) bool {
+	for pid, p := range r.players {
+		if blocked.has(pid) || p.blocked.has(id) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Room) removeWatcher(c *Client, cause string) {
@@ -369,6 +422,25 @@ func (r *Room) broadcast(ev *binary.RegularEvent) {
 	}
 }
 
+// broadcastJoined : 入室・再入室イベントを全員に送信. Hubにのみ拒否リストを付加する.
+// muClients のロックを取得してから呼び出す.
+func (r *Room) broadcastJoined(ev *binary.RegularEvent, blocked clientIdSet) {
+	var hubEv *binary.RegularEvent
+	for _, c := range r.players {
+		r.sendTo(c, ev)
+	}
+	for _, c := range r.watchers {
+		if !c.IsHub {
+			r.sendTo(c, ev)
+			continue
+		}
+		if hubEv == nil {
+			hubEv = binary.AppendBlockedIds(ev, blocked.list())
+		}
+		r.sendTo(c, hubEv)
+	}
+}
+
 func (r *Room) msgCreate(msg *MsgCreate) {
 	r.muClients.Lock()
 	defer r.muClients.Unlock()
@@ -381,6 +453,7 @@ func (r *Room) msgCreate(msg *MsgCreate) {
 		msg.Err <- err
 		return
 	}
+	master.blocked = newClientIdSet(msg.Blocked)
 	master.logger.Infof("new player: %v", master.Id)
 
 	r.master = master
@@ -391,7 +464,7 @@ func (r *Room) msgCreate(msg *MsgCreate) {
 	rinfo := r.RoomInfo.Clone()
 	cinfo := r.master.ClientInfo.Clone()
 	players := []*pb.ClientInfo{cinfo}
-	msg.Joined <- &JoinedInfo{rinfo, players, master, master.ID(), r.deadline}
+	msg.Joined <- &JoinedInfo{rinfo, players, master, master.ID(), r.deadline, nil}
 	r.broadcast(binary.NewEvJoined(cinfo))
 
 	r.writeLastMsg(master.ID())
@@ -416,6 +489,15 @@ func (r *Room) msgJoin(msg *MsgJoin) {
 		return
 	}
 
+	blocked := newClientIdSet(msg.Blocked)
+	// 既に部屋にいる場合は拒否関係があっても再入室できる
+	if !rejoin && r.isBlocked(msg.SenderID(), blocked) {
+		// 拒否されたことがクライアントに伝わらないよう、joinableでないときと同じコードにする
+		err := xerrors.Errorf("Blocked. room=%v, client=%v", r.ID(), msg.Info.Id)
+		msg.Err <- NormalWithCode(err, codes.FailedPrecondition)
+		return
+	}
+
 	if !rejoin && r.MaxPlayers <= uint32(len(r.players)) {
 		err := xerrors.Errorf("Room full. room=%v max=%v, client=%v", r.ID(), r.MaxPlayers, msg.Info.Id)
 		msg.Err <- NormalWithCode(err, codes.ResourceExhausted)
@@ -430,6 +512,7 @@ func (r *Room) msgJoin(msg *MsgJoin) {
 		msg.Err <- err
 		return
 	}
+	client.blocked = blocked
 	r.players[client.ID()] = client
 	if rejoin {
 		oldp.Removed("client rejoined as a new client")
@@ -437,11 +520,14 @@ func (r *Room) msgJoin(msg *MsgJoin) {
 			r.master = client
 		}
 		r.repo.PlayerLog(client, PlayerLogRejoin)
+		r.updateMemberFilter()
+		r.updateRoomInfo()
 		client.logger.Infof("rejoin player: %v", client.Id)
 	} else {
 		r.masterOrder = append(r.masterOrder, client.ID())
 		r.repo.PlayerLog(client, PlayerLogJoin)
 		r.RoomInfo.Players = uint32(len(r.players))
+		r.updateMemberFilter()
 		r.updateRoomInfo()
 		client.logger.Infof("new player: %v", client.Id)
 	}
@@ -452,11 +538,11 @@ func (r *Room) msgJoin(msg *MsgJoin) {
 	for _, c := range r.players {
 		players = append(players, c.ClientInfo.Clone())
 	}
-	msg.Joined <- &JoinedInfo{rinfo, players, client, r.master.ID(), r.deadline}
+	msg.Joined <- &JoinedInfo{rinfo, players, client, r.master.ID(), r.deadline, nil}
 	if rejoin {
-		r.broadcast(binary.NewEvRejoined(cinfo))
+		r.broadcastJoined(binary.NewEvRejoined(cinfo), blocked)
 	} else {
-		r.broadcast(binary.NewEvJoined(cinfo))
+		r.broadcastJoined(binary.NewEvJoined(cinfo), blocked)
 	}
 
 	r.writeLastMsg(client.ID())
@@ -476,6 +562,14 @@ func (r *Room) msgWatch(msg *MsgWatch) {
 	if _, ok := r.players[msg.SenderID()]; ok {
 		err := xerrors.Errorf("Watcher already exists as a player. room=%v, client=%v", r.ID(), msg.SenderID())
 		msg.Err <- WithCode(err, codes.AlreadyExists)
+		return
+	}
+
+	// Hub経由の観戦者はHubが判定する
+	if !msg.Info.IsHub && r.isBlocked(msg.SenderID(), newClientIdSet(msg.Blocked)) {
+		// 拒否されたことがクライアントに伝わらないよう、watchableでないときと同じコードにする
+		err := xerrors.Errorf("Blocked. room=%v, client=%v", r.ID(), msg.SenderID())
+		msg.Err <- NormalWithCode(err, codes.FailedPrecondition)
 		return
 	}
 
@@ -506,7 +600,22 @@ func (r *Room) msgWatch(msg *MsgWatch) {
 		players = append(players, c.ClientInfo.Clone())
 	}
 
-	msg.Joined <- &JoinedInfo{rinfo, players, client, r.master.ID(), r.deadline}
+	// Hubは観戦者との拒否関係を判定するため、Playerの拒否リストを必要とする
+	var blocked []*pb.BlockList
+	if client.IsHub {
+		for id, c := range r.players {
+			ids := make([]string, 0, len(c.blocked))
+			for bid := range c.blocked {
+				ids = append(ids, string(bid))
+			}
+			blocked = append(blocked, &pb.BlockList{
+				PlayerId:   string(id),
+				BlockedIds: ids,
+			})
+		}
+	}
+
+	msg.Joined <- &JoinedInfo{rinfo, players, client, r.master.ID(), r.deadline, blocked}
 }
 
 func (r *Room) msgPing(msg *MsgPing) {

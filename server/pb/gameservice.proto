@@ -23,6 +23,7 @@ message CreateRoomReq {
 	RoomOption room_option = 2;
 	ClientInfo master_info = 3;
 	string mac_key = 4;
+	repeated string blocked_ids = 5;
 }
 
 message JoinRoomReq {
@@ -32,6 +33,7 @@ message JoinRoomReq {
 	string mac_key = 4;
 	string grpc_host = 5;
 	string ws_host = 6;
+	repeated string blocked_ids = 7;
 }
 
 message JoinedRoomRes {
@@ -51,6 +53,14 @@ message JoinedRoomRes {
 
 	// client read deadline
 	uint32 deadline = 6;
+
+	// block list of each player. only sent from game to hub
+	repeated BlockList block_lists = 7;
+}
+
+message BlockList {
+	string player_id = 1;
+	repeated string blocked_ids = 2;
 }
 
 message GetRoomInfoReq {

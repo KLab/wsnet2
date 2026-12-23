@@ -5,6 +5,7 @@ import (
 	crand "crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"regexp"
 	"testing"
@@ -12,11 +13,18 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/jmoiron/sqlx"
 	"golang.org/x/xerrors"
+	"google.golang.org/grpc/codes"
 
 	"wsnet2/common"
 	"wsnet2/config"
+	"wsnet2/log"
 	"wsnet2/pb"
 )
+
+func TestMain(m *testing.M) {
+	defer log.InitLogger(&config.LogConf{LogStdoutLevel: uint32(log.NOLOG)})()
+	m.Run()
+}
 
 func TestQueries(t *testing.T) {
 	ok, err := regexp.MatchString(
@@ -62,6 +70,24 @@ func newDbMock(t *testing.T) (*sqlx.DB, sqlmock.Sqlmock) {
 		t.Fatalf("sqlmock error: %+v", err)
 	}
 	return sqlx.NewDb(db, "mysql"), mock
+}
+
+func newTestRepo(t *testing.T) (*Repository, sqlmock.Sqlmock) {
+	db, mock := newDbMock(t)
+	mock.MatchExpectationsInOrder(false) // PlayerLogが非同期に書き込まれるため
+	return &Repository{
+		hostId: 1,
+		app:    &pb.App{Id: "testing"},
+		conf: &config.GameConf{
+			RetryCount: 1,
+			MaxRooms:   10,
+			MaxClients: 10,
+			ClientConf: config.ClientConf{EventBufSize: 16, AuthKeyLen: 32},
+		},
+		db:      db,
+		rooms:   make(map[RoomID]*Room),
+		clients: make(map[ClientID]map[RoomID]*Client),
+	}, mock
 }
 
 func TestNewRoomInfo(t *testing.T) {
@@ -152,5 +178,43 @@ func TestRandomHexRoomId(t *testing.T) {
 	ok, err := regexp.MatchString(common.RoomIdPattern, rid)
 	if err != nil || !ok {
 		t.Errorf("room id pattern missmatch: %v", rid)
+	}
+}
+
+func TestCreateRoomInsertsMemberFilter(t *testing.T) {
+	repo, mock := newTestRepo(t)
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO room ").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec("INSERT INTO room_member_filter ").
+		WithArgs(sqlmock.AnyArg(), 1, 0, `["master"]`, `["a","b"]`).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	op := &pb.RoomOption{MaxPlayers: 2, ClientDeadline: 60}
+	_, err := repo.CreateRoom(context.Background(), op, &pb.ClientInfo{Id: "master"}, "", []string{"b", "a", "b"})
+	if err != nil {
+		t.Fatalf("CreateRoom: %+v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateRoomFailsWithoutMemberFilter(t *testing.T) {
+	repo, mock := newTestRepo(t)
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO room ").WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec("INSERT INTO room_member_filter ").WillReturnError(fmt.Errorf("db error"))
+	mock.ExpectRollback()
+
+	_, err := repo.CreateRoom(context.Background(), &pb.RoomOption{}, &pb.ClientInfo{Id: "master"}, "", nil)
+	if err == nil || err.Code() != codes.Internal {
+		t.Fatalf("CreateRoom = %v, wants internal error", err)
+	}
+	if len(repo.rooms) != 0 {
+		t.Fatalf("room must not be created")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

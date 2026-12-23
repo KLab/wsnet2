@@ -1,6 +1,8 @@
 package game
 
 import (
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -25,6 +27,9 @@ type Client struct {
 
 	props binary.Dict
 
+	// blocked : マッチング拒否ユーザ. 入室時に設定し以降変更しない. Playerのみ
+	blocked clientIdSet
+
 	removed     chan struct{}
 	removeCause string
 	done        chan struct{}
@@ -46,6 +51,30 @@ type Client struct {
 	logger log.Logger
 
 	evErr chan error
+}
+
+// clientIdSet : ClientIDの集合
+type clientIdSet map[ClientID]struct{}
+
+// newClientIdSet : 重複と空文字列を除いた集合を作る
+func newClientIdSet(ids []string) clientIdSet {
+	s := make(clientIdSet, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			s[ClientID(id)] = struct{}{}
+		}
+	}
+	return s
+}
+
+func (s clientIdSet) has(id ClientID) bool {
+	_, ok := s[id]
+	return ok
+}
+
+// list : ソート済みのリストを返す
+func (s clientIdSet) list() []ClientID {
+	return slices.Sorted(maps.Keys(s))
 }
 
 func NewPlayer(info *pb.ClientInfo, macKey string, room IRoom) (*Client, ErrorWithCode) {
