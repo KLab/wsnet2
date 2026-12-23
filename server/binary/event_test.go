@@ -42,3 +42,15 @@ func TestBlockedIds(t *testing.T) {
 		}
 	}
 }
+
+func TestIsRegularEvent(t *testing.T) {
+	regular := NewRegularEvent(EvTypeMessage, nil)
+	if ev, ok := IsRegularEvent(regular); !ok || ev != regular {
+		t.Errorf("regular event: %v, %v", ev, ok)
+	}
+	for _, ev := range []Event{NewEvPeerReady(1), NewRegularEvent(EvTypeSucceeded, nil)} {
+		if got, ok := IsRegularEvent(ev); ok || got != nil {
+			t.Errorf("%v: %v, %v", ev.Type(), got, ok)
+		}
+	}
+}

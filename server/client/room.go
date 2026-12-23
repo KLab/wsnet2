@@ -31,6 +31,9 @@ type Room struct {
 type Player struct {
 	Id    string
 	Props binary.Dict
+
+	// BlockedIds : マッチング拒否ユーザ. Hubとしてgameに接続したときのみ設定される
+	BlockedIds []string
 }
 
 func newRoom(joined *pb.JoinedRoomRes, myid string) (*Room, error) {
@@ -59,6 +62,12 @@ func newRoom(joined *pb.JoinedRoomRes, myid string) (*Room, error) {
 		players[p.Id] = &Player{
 			Id:    p.Id,
 			Props: props,
+		}
+	}
+
+	for _, b := range joined.BlockLists {
+		if p, ok := players[b.PlayerId]; ok {
+			p.BlockedIds = b.BlockedIds
 		}
 	}
 
@@ -114,9 +123,14 @@ func (r *Room) onEvJoined(ev binary.Event) error {
 	if err != nil {
 		return xerrors.Errorf("Room.onEvJoined: player(%v) props: %w", clinfo.Id, err)
 	}
+	_, blocked, err := binary.SplitBlockedIds(ev)
+	if err != nil {
+		return xerrors.Errorf("Room.onEvJoined: player(%v) blocked ids: %w", clinfo.Id, err)
+	}
 	r.Players[clinfo.Id] = &Player{
-		Id:    clinfo.Id,
-		Props: props,
+		Id:         clinfo.Id,
+		Props:      props,
+		BlockedIds: blocked,
 	}
 	return nil
 }
@@ -182,9 +196,14 @@ func (r *Room) onEvRejoined(ev binary.Event) error {
 	if err != nil {
 		return xerrors.Errorf("Room.onEvRejoined: player(%v) props: %w", p.Id, err)
 	}
+	_, blocked, err := binary.SplitBlockedIds(ev)
+	if err != nil {
+		return xerrors.Errorf("Room.onEvRejoined: player(%v) blocked ids: %w", p.Id, err)
+	}
 	r.Players[p.Id] = &Player{
-		Id:    p.Id,
-		Props: props,
+		Id:         p.Id,
+		Props:      props,
+		BlockedIds: blocked,
 	}
 	return nil
 }

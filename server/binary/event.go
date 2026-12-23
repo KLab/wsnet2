@@ -91,8 +91,13 @@ func IsSystemEvent(ev Event) bool {
 	return ev.Type() < regularEvType
 }
 
-func IsRegularEvent(ev Event) bool {
-	return ev.Type() >= regularEvType && ev.Type() < responseEvType
+// IsRegularEvent : RegularEventならそれを返す (ResponseEventは含まない)
+func IsRegularEvent(ev Event) (*RegularEvent, bool) {
+	if ev.Type() < regularEvType || ev.Type() >= responseEvType {
+		return nil, false
+	}
+	rev, ok := ev.(*RegularEvent)
+	return rev, ok
 }
 
 func IsResponseEvent(ev Event) bool {

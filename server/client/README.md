@@ -52,7 +52,7 @@ func main() {
 	go func() {
 		for ev := range conn.Events() {
 			room.Update(ev)
-			if binary.IsRegularEvent(ev) {
+			if _, ok := binary.IsRegularEvent(ev); ok {
 				u, err := binary.UnmarshalRecursive(ev.Payload())
 				fmt.Printf("%v: %#v, %v\n", ev.Type(), u, err)
 			} else {

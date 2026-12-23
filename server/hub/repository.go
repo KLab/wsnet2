@@ -128,7 +128,7 @@ func (r *Repository) getOrCreateHub(ctx context.Context, appId AppID, roomId Roo
 	return hub, nil
 }
 
-func (r *Repository) WatchRoom(ctx context.Context, appId AppID, roomId RoomID, client *pb.ClientInfo, grpcHost, wsHost, macKey string) (*pb.JoinedRoomRes, game.ErrorWithCode) {
+func (r *Repository) WatchRoom(ctx context.Context, appId AppID, roomId RoomID, client *pb.ClientInfo, grpcHost, wsHost, macKey string, blocked []string) (*pb.JoinedRoomRes, game.ErrorWithCode) {
 	ctx, cancel := context.WithTimeout(ctx, time.Second*5)
 	defer cancel()
 
@@ -148,10 +148,11 @@ func (r *Repository) WatchRoom(ctx context.Context, appId AppID, roomId RoomID, 
 	jch := make(chan *game.JoinedInfo, 1)
 	errch := make(chan game.ErrorWithCode, 1)
 	msg := &game.MsgWatch{
-		Info:   client,
-		MACKey: macKey,
-		Joined: jch,
-		Err:    errch,
+		Info:    client,
+		MACKey:  macKey,
+		Blocked: blocked,
+		Joined:  jch,
+		Err:     errch,
 	}
 	select {
 	case <-hub.Done():
