@@ -1,6 +1,6 @@
-FROM golang:1.26
+FROM golang:1.27
 
-ARG protoc_ver="33.4"
+ARG protoc_ver="37.1"
 
 RUN apt-get update && apt-get install -y unzip && \
     apt-get clean && rm -rf /var/lib/apt/lists/* && \
