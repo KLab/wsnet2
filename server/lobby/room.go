@@ -63,7 +63,7 @@ func (rs *RoomService) GetAppKey(appId string) (string, bool) {
 	return app.Key, true
 }
 
-func (rs *RoomService) Create(ctx context.Context, appId string, roomOption *pb.RoomOption, clientInfo *pb.ClientInfo, macKey string) (*pb.JoinedRoomRes, error) {
+func (rs *RoomService) Create(ctx context.Context, appId string, roomOption *pb.RoomOption, clientInfo *pb.ClientInfo, macKey string, blockedIds []string) (*pb.JoinedRoomRes, error) {
 	if _, found := rs.apps[appId]; !found {
 		return nil, xerrors.Errorf("Unknown appId: %v", appId)
 	}
@@ -83,6 +83,7 @@ func (rs *RoomService) Create(ctx context.Context, appId string, roomOption *pb.
 		RoomOption: roomOption,
 		MasterInfo: clientInfo,
 		MacKey:     macKey,
+		BlockedIds: blockedIds,
 	}
 
 	res, err := client.Create(ctx, req)
@@ -103,7 +104,7 @@ func (rs *RoomService) Create(ctx context.Context, appId string, roomOption *pb.
 	return res, nil
 }
 
-func filter(rooms []*pb.RoomInfo, props []binary.Dict, queries []PropQueries, limit int, checkJoinable, checkWatchable bool, logger log.Logger) []*pb.RoomInfo {
+func filter(rooms []*pb.RoomInfo, props []binary.Dict, queries []PropQueries, blocks *blockFilter, limit int, checkJoinable, checkWatchable bool, logger log.Logger) []*pb.RoomInfo {
 	if limit == 0 || limit > len(rooms) {
 		limit = len(rooms)
 	}
@@ -113,6 +114,9 @@ func filter(rooms []*pb.RoomInfo, props []binary.Dict, queries []PropQueries, li
 			continue
 		}
 		if checkWatchable && !rooms[i].Watchable {
+			continue
+		}
+		if blocks.isBlocked(rooms[i].Id) {
 			continue
 		}
 		if len(queries) == 0 {
@@ -135,7 +139,7 @@ func filter(rooms []*pb.RoomInfo, props []binary.Dict, queries []PropQueries, li
 	return filtered
 }
 
-func (rs *RoomService) join(ctx context.Context, appId, roomId string, clientInfo *pb.ClientInfo, macKey string, hostId uint32) (*pb.JoinedRoomRes, error) {
+func (rs *RoomService) join(ctx context.Context, appId, roomId string, clientInfo *pb.ClientInfo, macKey string, blockedIds []string, hostId uint32) (*pb.JoinedRoomRes, error) {
 	game, err := rs.gameCache.Get(hostId)
 	if err != nil {
 		return nil, xerrors.Errorf("get game server(%v): %w", hostId, err)
@@ -151,6 +155,7 @@ func (rs *RoomService) join(ctx context.Context, appId, roomId string, clientInf
 		RoomId:     roomId,
 		ClientInfo: clientInfo,
 		MacKey:     macKey,
+		BlockedIds: blockedIds,
 	}
 
 	res, err := client.Join(ctx, req)
@@ -177,7 +182,7 @@ func (rs *RoomService) join(ctx context.Context, appId, roomId string, clientInf
 	return res, nil
 }
 
-func (rs *RoomService) JoinById(ctx context.Context, appId, roomId string, queries []PropQueries, clientInfo *pb.ClientInfo, macKey string, logger log.Logger) (*pb.JoinedRoomRes, error) {
+func (rs *RoomService) JoinById(ctx context.Context, appId, roomId string, queries []PropQueries, clientInfo *pb.ClientInfo, macKey string, blockedIds []string, logger log.Logger) (*pb.JoinedRoomRes, error) {
 	if _, found := rs.apps[appId]; !found {
 		return nil, xerrors.Errorf("Unknown appId: %v", appId)
 	}
@@ -195,17 +200,17 @@ func (rs *RoomService) JoinById(ctx context.Context, appId, roomId string, queri
 		return nil, xerrors.Errorf("unmarshalProps: %w", err)
 	}
 
-	filtered := filter([]*pb.RoomInfo{&room}, []binary.Dict{props}, queries, 1, true, false, logger)
+	filtered := filter([]*pb.RoomInfo{&room}, []binary.Dict{props}, queries, nil, 1, true, false, logger)
 	if len(filtered) == 0 {
 		return nil, WithType(
 			xerrors.Errorf("filter result is empty: room=%v", roomId),
 			ErrNoJoinableRoom)
 	}
 
-	return rs.join(ctx, appId, filtered[0].Id, clientInfo, macKey, filtered[0].HostId)
+	return rs.join(ctx, appId, filtered[0].Id, clientInfo, macKey, blockedIds, filtered[0].HostId)
 }
 
-func (rs *RoomService) JoinByNumber(ctx context.Context, appId string, roomNumber int32, queries []PropQueries, clientInfo *pb.ClientInfo, macKey string, logger log.Logger) (*pb.JoinedRoomRes, error) {
+func (rs *RoomService) JoinByNumber(ctx context.Context, appId string, roomNumber int32, queries []PropQueries, clientInfo *pb.ClientInfo, macKey string, blockedIds []string, logger log.Logger) (*pb.JoinedRoomRes, error) {
 	if _, found := rs.apps[appId]; !found {
 		return nil, xerrors.Errorf("Unknown appId: %v", appId)
 	}
@@ -223,22 +228,22 @@ func (rs *RoomService) JoinByNumber(ctx context.Context, appId string, roomNumbe
 		return nil, xerrors.Errorf("unmarshalProps: %w", err)
 	}
 
-	filtered := filter([]*pb.RoomInfo{&room}, []binary.Dict{props}, queries, 1, true, false, logger)
+	filtered := filter([]*pb.RoomInfo{&room}, []binary.Dict{props}, queries, nil, 1, true, false, logger)
 	if len(filtered) == 0 {
 		return nil, WithType(
 			xerrors.Errorf("filter result is empty: number=%v: %w", roomNumber, err),
 			ErrNoJoinableRoom)
 	}
 
-	return rs.join(ctx, appId, filtered[0].Id, clientInfo, macKey, filtered[0].HostId)
+	return rs.join(ctx, appId, filtered[0].Id, clientInfo, macKey, blockedIds, filtered[0].HostId)
 }
 
-func (rs *RoomService) JoinAtRandom(ctx context.Context, appId string, searchGroup uint32, queries []PropQueries, clientInfo *pb.ClientInfo, macKey string, logger log.Logger) (*pb.JoinedRoomRes, error) {
-	rooms, props, err := rs.roomCache.GetRooms(ctx, appId, searchGroup)
+func (rs *RoomService) JoinAtRandom(ctx context.Context, appId string, searchGroup uint32, queries []PropQueries, clientInfo *pb.ClientInfo, macKey string, blockedIds []string, logger log.Logger) (*pb.JoinedRoomRes, error) {
+	rooms, props, members, err := rs.roomCache.GetRooms(ctx, appId, searchGroup)
 	if err != nil {
 		return nil, xerrors.Errorf("get rooms (group=%v): %w", searchGroup, err)
 	}
-	filtered := filter(rooms, props, queries, 1000, true, false, logger)
+	filtered := filter(rooms, props, queries, newBlockFilter(members, clientInfo.Id, blockedIds), 1000, true, false, logger)
 
 	rand.Shuffle(len(filtered), func(i, j int) { filtered[i], filtered[j] = filtered[j], filtered[i] })
 
@@ -249,7 +254,7 @@ func (rs *RoomService) JoinAtRandom(ctx context.Context, appId string, searchGro
 		default:
 		}
 
-		res, err := rs.join(ctx, appId, room.Id, clientInfo, macKey, room.HostId)
+		res, err := rs.join(ctx, appId, room.Id, clientInfo, macKey, blockedIds, room.HostId)
 		if err == nil {
 			return res, nil
 		}
@@ -268,16 +273,16 @@ func (rs *RoomService) JoinAtRandom(ctx context.Context, appId string, searchGro
 		ErrNoJoinableRoom)
 }
 
-func (rs *RoomService) Search(ctx context.Context, appId string, searchGroup uint32, queries []PropQueries, limit int, joinable, watchable bool, logger log.Logger) ([]*pb.RoomInfo, error) {
-	rooms, props, err := rs.roomCache.GetRooms(ctx, appId, searchGroup)
+func (rs *RoomService) Search(ctx context.Context, appId, userId string, searchGroup uint32, queries []PropQueries, blockedIds []string, limit int, joinable, watchable bool, logger log.Logger) ([]*pb.RoomInfo, error) {
+	rooms, props, members, err := rs.roomCache.GetRooms(ctx, appId, searchGroup)
 	if err != nil {
 		return nil, xerrors.Errorf("get rooms (group=%v): %w", searchGroup, err)
 	}
 
-	return filter(rooms, props, queries, limit, joinable, watchable, logger), nil
+	return filter(rooms, props, queries, newBlockFilter(members, userId, blockedIds), limit, joinable, watchable, logger), nil
 }
 
-func (rs *RoomService) SearchByIds(ctx context.Context, appId string, roomIds []string, queries []PropQueries, logger log.Logger) ([]*pb.RoomInfo, error) {
+func (rs *RoomService) SearchByIds(ctx context.Context, appId, userId string, roomIds []string, queries []PropQueries, blockedIds []string, logger log.Logger) ([]*pb.RoomInfo, error) {
 	if len(roomIds) == 0 {
 		return []*pb.RoomInfo{}, nil
 	}
@@ -287,10 +292,10 @@ func (rs *RoomService) SearchByIds(ctx context.Context, appId string, roomIds []
 		return nil, xerrors.Errorf("sqlx.In: %w", err)
 	}
 
-	return rs.searchBySQL(ctx, sql, params, queries, logger)
+	return rs.searchBySQL(ctx, sql, params, queries, newBlockFilter(nil, userId, blockedIds), logger)
 }
 
-func (rs *RoomService) SearchByNumbers(ctx context.Context, appId string, roomNumbers []int32, queries []PropQueries, logger log.Logger) ([]*pb.RoomInfo, error) {
+func (rs *RoomService) SearchByNumbers(ctx context.Context, appId, userId string, roomNumbers []int32, queries []PropQueries, blockedIds []string, logger log.Logger) ([]*pb.RoomInfo, error) {
 	if len(roomNumbers) == 0 {
 		return []*pb.RoomInfo{}, nil
 	}
@@ -300,7 +305,7 @@ func (rs *RoomService) SearchByNumbers(ctx context.Context, appId string, roomNu
 		return nil, xerrors.Errorf("sqlx.In: %w", err)
 	}
 
-	return rs.searchBySQL(ctx, sql, params, queries, logger)
+	return rs.searchBySQL(ctx, sql, params, queries, newBlockFilter(nil, userId, blockedIds), logger)
 }
 
 func (rs *RoomService) SearchCurrentRooms(ctx context.Context, appId, clientId string, queries []PropQueries, logger log.Logger) ([]*pb.RoomInfo, error) {
@@ -352,7 +357,8 @@ func (rs *RoomService) SearchCurrentRooms(ctx context.Context, appId, clientId s
 		return nil, xerrors.Errorf("sqlx.In: %w", err)
 	}
 
-	rooms, err := rs.searchBySQL(ctx, sql, params, queries, logger)
+	// 自分がいる部屋なので拒否関係は判定しない
+	rooms, err := rs.searchBySQL(ctx, sql, params, queries, nil, logger)
 	if err != nil {
 		return nil, xerrors.Errorf("searchBySQL: %w", err)
 	}
@@ -366,7 +372,9 @@ func (rs *RoomService) SearchCurrentRooms(ctx context.Context, appId, clientId s
 	return rooms, nil
 }
 
-func (rs *RoomService) searchBySQL(ctx context.Context, sql string, params []any, queries []PropQueries, logger log.Logger) ([]*pb.RoomInfo, error) {
+// searchBySQL : SQLで部屋を取得し条件で絞り込む.
+// blocksを渡した場合は、取得した部屋のmemberFilterをDBから読み込んで判定する.
+func (rs *RoomService) searchBySQL(ctx context.Context, sql string, params []any, queries []PropQueries, blocks *blockFilter, logger log.Logger) ([]*pb.RoomInfo, error) {
 	var rooms []*pb.RoomInfo
 	err := rs.db.SelectContext(ctx, &rooms, sql, params...)
 	if err != nil {
@@ -380,10 +388,22 @@ func (rs *RoomService) searchBySQL(ctx context.Context, sql string, params []any
 			return nil, xerrors.Errorf("unmarshalProps(room=%v): %w", r.Id, err)
 		}
 	}
-	return filter(rooms, props, queries, len(rooms), false, false, logger), nil
+
+	if blocks != nil {
+		ids := make([]string, len(rooms))
+		for i, r := range rooms {
+			ids[i] = r.Id
+		}
+		blocks.members, err = selectMemberFilters(ctx, rs.db, ids)
+		if err != nil {
+			return nil, xerrors.Errorf("selectMemberFilters: %w", err)
+		}
+	}
+
+	return filter(rooms, props, queries, blocks, len(rooms), false, false, logger), nil
 }
 
-func (rs *RoomService) watch(ctx context.Context, room *pb.RoomInfo, clientInfo *pb.ClientInfo, macKey string) (*pb.JoinedRoomRes, error) {
+func (rs *RoomService) watch(ctx context.Context, room *pb.RoomInfo, clientInfo *pb.ClientInfo, macKey string, blockedIds []string) (*pb.JoinedRoomRes, error) {
 	var hubIDs []uint32
 	err := rs.db.Select(&hubIDs, "SELECT `host_id` FROM `hub` WHERE `room_id`=? AND `watchers`<?", room.Id, rs.conf.HubMaxWatchers)
 	if err != nil {
@@ -416,6 +436,7 @@ func (rs *RoomService) watch(ctx context.Context, room *pb.RoomInfo, clientInfo 
 		RoomId:     room.Id,
 		ClientInfo: clientInfo,
 		MacKey:     macKey,
+		BlockedIds: blockedIds,
 		GrpcHost:   fmt.Sprintf("%s:%d", game.Hostname, game.GRPCPort),
 		WsHost:     fmt.Sprintf("%s:%d", game.Hostname, game.WebSocketPort),
 	}
@@ -442,7 +463,7 @@ func (rs *RoomService) watch(ctx context.Context, room *pb.RoomInfo, clientInfo 
 	return res, nil
 }
 
-func (rs *RoomService) WatchById(ctx context.Context, appId, roomId string, queries []PropQueries, clientInfo *pb.ClientInfo, macKey string, logger log.Logger) (*pb.JoinedRoomRes, error) {
+func (rs *RoomService) WatchById(ctx context.Context, appId, roomId string, queries []PropQueries, clientInfo *pb.ClientInfo, macKey string, blockedIds []string, logger log.Logger) (*pb.JoinedRoomRes, error) {
 	if _, found := rs.apps[appId]; !found {
 		return nil, xerrors.Errorf("Unknown appId: %v", appId)
 	}
@@ -460,17 +481,17 @@ func (rs *RoomService) WatchById(ctx context.Context, appId, roomId string, quer
 		return nil, xerrors.Errorf("unmarshalProps: %w", err)
 	}
 
-	filtered := filter([]*pb.RoomInfo{&room}, []binary.Dict{props}, queries, 1, false, true, logger)
+	filtered := filter([]*pb.RoomInfo{&room}, []binary.Dict{props}, queries, nil, 1, false, true, logger)
 	if len(filtered) == 0 {
 		return nil, WithType(
 			xerrors.Errorf("filter result is empty: room=%v", roomId),
 			ErrNoWatchableRoom)
 	}
 
-	return rs.watch(ctx, filtered[0], clientInfo, macKey)
+	return rs.watch(ctx, filtered[0], clientInfo, macKey, blockedIds)
 }
 
-func (rs *RoomService) WatchByNumber(ctx context.Context, appId string, roomNumber int32, queries []PropQueries, clientInfo *pb.ClientInfo, macKey string, logger log.Logger) (*pb.JoinedRoomRes, error) {
+func (rs *RoomService) WatchByNumber(ctx context.Context, appId string, roomNumber int32, queries []PropQueries, clientInfo *pb.ClientInfo, macKey string, blockedIds []string, logger log.Logger) (*pb.JoinedRoomRes, error) {
 	if _, found := rs.apps[appId]; !found {
 		return nil, xerrors.Errorf("Unknown appId: %v", appId)
 	}
@@ -488,14 +509,14 @@ func (rs *RoomService) WatchByNumber(ctx context.Context, appId string, roomNumb
 		return nil, xerrors.Errorf("unmarshalProps: %w", err)
 	}
 
-	filtered := filter([]*pb.RoomInfo{&room}, []binary.Dict{props}, queries, 1, false, true, logger)
+	filtered := filter([]*pb.RoomInfo{&room}, []binary.Dict{props}, queries, nil, 1, false, true, logger)
 	if len(filtered) == 0 {
 		return nil, WithType(
 			xerrors.Errorf("filter result is empty: number=%v", roomNumber),
 			ErrNoWatchableRoom)
 	}
 
-	return rs.watch(ctx, filtered[0], clientInfo, macKey)
+	return rs.watch(ctx, filtered[0], clientInfo, macKey, blockedIds)
 }
 
 func (rs *RoomService) AdminKick(ctx context.Context, appId, targetID string, logger log.Logger) error {

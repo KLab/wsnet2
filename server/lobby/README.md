@@ -16,6 +16,7 @@ POST /rooms
 | ユーザ認証失敗 | Unauthorized | - | lobby/service/api.go: LobbyService.authUser() | - |
 | リクエストbodyのmsgpackデコード失敗 | BadRequest | - | lobby/service/api.go: handleCreateRoom() | - |
 | ClientInfoが無い、またはIDが認証ユーザと不一致 | BadRequest | - | lobby/service/api.go: validateClientId() | - |
+| 拒否ユーザが多すぎる | BadRequest | - | lobby/service/api.go: validateBlockedIds() | 上限はcommon.MaxBlockedIds |
 | appIdのAppが無い | InternalServerError | - | lobby/room.go: RoomService.Create() | ユーザ認証失敗しているはずなので起こらない |
 | gameサーバ取得失敗 | InternalServerError | - | lobby/game_cache.go: GameCache.Rand() | 生きているgameが見つからない |
 | gRPC ClientをPoolから取得失敗 | InternalServerError | - | lobby/room.go: RoomService.Create() | - |
@@ -41,6 +42,7 @@ POST /rooms/join/number/{roomNumber}
 | ユーザ認証失敗 | Unauthorized | - | lobby/service/api.go: LobbyService.authUser() | - |
 | リクエストbodyのmsgpackデコード失敗 | BadRequest | - | lobby/service/api.go: handleCreateRoom() | - |
 | ClientInfoが無い、またはIDが認証ユーザと不一致 | BadRequest | - | lobby/service/api.go: validateClientId() | - |
+| 拒否ユーザが多すぎる | BadRequest | - | lobby/service/api.go: validateBlockedIds() | 上限はcommon.MaxBlockedIds |
 | RoomIDが空 | BadRequest | - | lobby/service/api.go: handleJoinRoom() | - |
 | RoomNumberが空または0 | BadRequest | - | lobby/service/api.go: handleJoinRoomByNumber() | - |
 | appIdのAppが無い | InternalServerError | - | lobby/room.go: RoomService.JoinBy{Id,Number}() | ユーザ認証失敗しているはずなので起こらない |
@@ -54,6 +56,7 @@ POST /rooms/join/number/{roomNumber}
 | gRPCタイムアウト | InternalServerError | Deadlineexceeded | game/repository.go: Repository.joinRoom() | game側で設定したタイムアウト |
 | Roomが既に消えた | **200 OK** (NoRoomFound) | NotFound | game/repository.go: Repository.joinRoom() | lobbyでのチェック後に消えたパターン |
 | Joinableでない | **200 OK** (NoRoomFound) | FailedPrecondition | game/room.go: msgJoin() | lobbyでのチェック後に折られた |
+| 拒否関係のあるPlayerがいる | **200 OK** (NoRoomFound) | FailedPrecondition | game/room.go: msgJoin() | - |
 | 既に入室済み | Conflict | AlreadyExists | game/room.go: msgJoin() | Watcherとして既存も含む |
 | 満室 | **200 OK** (RoomFull) | ResourceExhausted | game/room.go: msgJoin() | - |
 | Player PropsのUnmarshal失敗 | BadRequest | InvalidArgument | game/client.go: newClient() | - |
@@ -70,6 +73,7 @@ POST /rooms/join/random/{searchGroup}
 | ユーザ認証失敗 | Unauthorized | - | lobby/service/api.go: LobbyService.authUser() | - |
 | リクエストbodyのmsgpackデコード失敗 | BadRequest | - | lobby/service/api.go: handleJoinAtRandom() | - |
 | ClientInfoが無い、またはIDが認証ユーザと不一致 | BadRequest | - | lobby/service/api.go: validateClientId() | - |
+| 拒否ユーザが多すぎる | BadRequest | - | lobby/service/api.go: validateBlockedIds() | 上限はcommon.MaxBlockedIds |
 | タイムアウト | InternalServerError | - | lobby/room.go: RoomService.JoinAtRandom() | lobby側で設定したタイムアウト |
 | GameCacheからの取得失敗 | InternalServerError | - | lobby/room_cache.go: roomCacheQuery.do() | - |
 | Player PropsのUnmarshal失敗 | BadRequest | InvalidArgument | game/client.go: newClient() | - |
@@ -88,6 +92,7 @@ POST /rooms/search
 | レスポンスのmsgpackエンコード失敗 | InternalServerError | - | lobby/service/api.go: renderResponse() | - |
 | ユーザ認証失敗 | Unauthorized | - | lobby/service/api.go: LobbyService.authUser() | - |
 | リクエストbodyのmsgpackデコード失敗 | BadRequest | - | lobby/service/api.go: handleSearchRooms() | - |
+| 拒否ユーザが多すぎる | BadRequest | - | lobby/service/api.go: validateBlockedIds() | 上限はcommon.MaxBlockedIds |
 | GameCacheからの取得失敗 | InternalServerError | - | lobby/room_cache.go: roomCacheQuery.do() | - |
 
 ※該当する部屋が無かった場合は、200 OKでroomsが空配列になります。このときResponseTypeはNoRoomFoundです。
@@ -103,6 +108,7 @@ POST /rooms/search/ids
 | レスポンスのmsgpackエンコード失敗 | InternalServerError | - | lobby/service/api.go: renderResponse() | - |
 | ユーザ認証失敗 | Unauthorized | - | lobby/service/api.go: LobbyService.authUser() | - |
 | リクエストbodyのmsgpackデコード失敗 | BadRequest | - | lobby/service/api.go: handleSearchByIds() | - |
+| 拒否ユーザが多すぎる | BadRequest | - | lobby/service/api.go: validateBlockedIds() | 上限はcommon.MaxBlockedIds |
 | DBからの取得失敗 | InternalServerError | - | lobby/room.go: rs.SearchByIds() | - |
 
 ※該当する部屋が無かった場合は、200 OKでroomsが空配列になります。このときResponseTypeはNoRoomFoundです。
@@ -120,6 +126,7 @@ POST /rooms/watch/number/{roomNumber}
 | ユーザ認証失敗 | Unauthorized | - | lobby/service/api.go: LobbyService.authUser() | - |
 | リクエストbodyのmsgpackデコード失敗 | BadRequest | - | lobby/service/api.go: handleWatchRoom{,ByRoomNumber}() | - |
 | ClientInfoが無い、またはIDが認証ユーザと不一致 | BadRequest | - | lobby/service/api.go: validateClientId() | - |
+| 拒否ユーザが多すぎる | BadRequest | - | lobby/service/api.go: validateBlockedIds() | 上限はcommon.MaxBlockedIds |
 | RoomIDが空 | BadRequest | - | lobby/service/api.go: handleWatchRoom() | - |
 | RoomNumberが空または0 | BadRequest | - | lobby/service/api.go: handleWatchRoomByNumber() | - |
 | appIdのAppが無い | InternalServerError | - | lobby/room.go: RoomService.WatchBy{Id,Number}() | ユーザ認証失敗しているはずなので起こらない |
@@ -133,6 +140,20 @@ POST /rooms/watch/number/{roomNumber}
 | gRPCタイムアウト | InternalServerError | Deadlineexceeded | game/repository.go: Repository.joinRoom() | game側で設定したタイムアウト |
 | Roomが既に消えた | **200 OK** (NoRoomFound) | NotFound | game/repository.go: Repository.joinRoom() | lobbyでのチェック後に消えたパターン |
 | Watchableでない | **200 OK** (NoRoomFound) | FailedPrecondition | game/room.go: msgWatch() | lobbyでのチェック後に折られた |
+| 拒否関係のあるPlayerがいる | **200 OK** (NoRoomFound) | FailedPrecondition | hub/hub.go: msgWatch() | - |
 | 既に入室済み | Conflict | AlreadyExists | game/room.go: msgWatch() | Playerとして既存も含む |
 | Player PropsのUnmarshal失敗 | BadRequest | InvalidArgument | game/client.go: newClient() | - |
 
+## マッチング拒否ユーザについて
+
+部屋の作成・入室・観戦・検索のリクエストには、マッチングを拒否するユーザのIDのリストを`blocked`キー（文字列の配列）で指定できる。
+
+次のどちらかに該当する部屋には入室・観戦できず、検索結果にも含まれない
+- 部屋にいるPlayerが、リクエストの`blocked`に含まれている
+- 部屋にいるPlayerが入室時に指定した`blocked`に、リクエストしたユーザが含まれている
+
+補足:
+- 作成・入室時のリストは退室するまで有効。再入室するとき指定したリストに置き換わるが、入室・観戦中のユーザが切断されることはない
+- 観戦者の`blocked`は観戦開始時の判定だけに使われ、部屋には反映されない（観戦者が拒否しているユーザも入室・観戦できる）
+- 既に部屋にいるPlayerは、拒否関係があっても再入室でき、検索結果にも含まれる
+- 拒否関係を理由に入室・観戦できなかったことはクライアントに伝えず、NoRoomFoundを返す

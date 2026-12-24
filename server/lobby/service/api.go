@@ -229,6 +229,14 @@ func validateClientId(h header, info *pb.ClientInfo) error {
 	return nil
 }
 
+// validateBlockedIds : マッチング拒否ユーザの数が上限を超えていないことを確認する.
+func validateBlockedIds(ids []string) error {
+	if len(ids) > common.MaxBlockedIds {
+		return xerrors.Errorf("too many blocked ids: %v > %v", len(ids), common.MaxBlockedIds)
+	}
+	return nil
+}
+
 // 部屋を作成する
 // Method: POST
 // Path: /rooms
@@ -259,13 +267,18 @@ func (sv *LobbyService) handleCreateRoom(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if err := validateBlockedIds(param.BlockedIds); err != nil {
+		renderErrorResponse(w, "Too many blocked ids", http.StatusBadRequest, err, logger)
+		return
+	}
+
 	macKey, err := auth.DecryptMACKey(appKey, param.EncMACKey)
 	if err != nil {
 		renderErrorResponse(w, "Failed to read MAC Key", http.StatusBadRequest, err, logger)
 		return
 	}
 
-	room, err := sv.roomService.Create(ctx, h.appId, param.RoomOption, param.ClientInfo, macKey)
+	room, err := sv.roomService.Create(ctx, h.appId, param.RoomOption, param.ClientInfo, macKey, param.BlockedIds)
 	if err != nil {
 		renderErrorResponse(w, "Failed to create room", http.StatusInternalServerError, err, logger)
 		return
@@ -329,6 +342,11 @@ func (sv *LobbyService) handleJoinRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := validateBlockedIds(param.BlockedIds); err != nil {
+		renderErrorResponse(w, "Too many blocked ids", http.StatusBadRequest, err, logger)
+		return
+	}
+
 	macKey, err := auth.DecryptMACKey(appKey, param.EncMACKey)
 	if err != nil {
 		renderErrorResponse(w, "Failed to read MAC Key", http.StatusBadRequest, err, logger)
@@ -344,7 +362,7 @@ func (sv *LobbyService) handleJoinRoom(w http.ResponseWriter, r *http.Request) {
 	}
 	logger = logger.With(log.KeyRoom, roomId)
 
-	room, err := sv.roomService.JoinById(ctx, h.appId, roomId, param.Queries, param.ClientInfo, macKey, logger)
+	room, err := sv.roomService.JoinById(ctx, h.appId, roomId, param.Queries, param.ClientInfo, macKey, param.BlockedIds, logger)
 	if err != nil {
 		renderErrorResponse(w, "Failed to join room", http.StatusInternalServerError, err, logger)
 		return
@@ -379,6 +397,11 @@ func (sv *LobbyService) handleJoinRoomByNumber(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	if err := validateBlockedIds(param.BlockedIds); err != nil {
+		renderErrorResponse(w, "Too many blocked ids", http.StatusBadRequest, err, logger)
+		return
+	}
+
 	macKey, err := auth.DecryptMACKey(appKey, param.EncMACKey)
 	if err != nil {
 		renderErrorResponse(w, "Failed to read MAC Key", http.StatusBadRequest, err, logger)
@@ -394,7 +417,7 @@ func (sv *LobbyService) handleJoinRoomByNumber(w http.ResponseWriter, r *http.Re
 	}
 	logger = logger.With(log.KeyRoomNumber, roomNumber)
 
-	room, err := sv.roomService.JoinByNumber(ctx, h.appId, roomNumber, param.Queries, param.ClientInfo, macKey, logger)
+	room, err := sv.roomService.JoinByNumber(ctx, h.appId, roomNumber, param.Queries, param.ClientInfo, macKey, param.BlockedIds, logger)
 	if err != nil {
 		renderErrorResponse(w, "Failed to join room", http.StatusInternalServerError, err, logger)
 		return
@@ -429,6 +452,11 @@ func (sv *LobbyService) handleJoinRoomAtRandom(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	if err := validateBlockedIds(param.BlockedIds); err != nil {
+		renderErrorResponse(w, "Too many blocked ids", http.StatusBadRequest, err, logger)
+		return
+	}
+
 	macKey, err := auth.DecryptMACKey(appKey, param.EncMACKey)
 	if err != nil {
 		renderErrorResponse(w, "Failed to read MAC Key", http.StatusBadRequest, err, logger)
@@ -445,7 +473,7 @@ func (sv *LobbyService) handleJoinRoomAtRandom(w http.ResponseWriter, r *http.Re
 
 	logger = logger.With(log.KeySearchGroup, searchGroup)
 
-	room, err := sv.roomService.JoinAtRandom(ctx, h.appId, searchGroup, param.Queries, param.ClientInfo, macKey, logger)
+	room, err := sv.roomService.JoinAtRandom(ctx, h.appId, searchGroup, param.Queries, param.ClientInfo, macKey, param.BlockedIds, logger)
 	if err != nil {
 		renderErrorResponse(w, "Failed to join room", http.StatusInternalServerError, err, logger)
 		return
@@ -474,8 +502,13 @@ func (sv *LobbyService) handleSearchRooms(w http.ResponseWriter, r *http.Request
 	logger.Debugf("search param: %#v", param)
 	logger = logger.With(log.KeySearchGroup, param.SearchGroup)
 
+	if err := validateBlockedIds(param.BlockedIds); err != nil {
+		renderErrorResponse(w, "Too many blocked ids", http.StatusBadRequest, err, logger)
+		return
+	}
+
 	rooms, err := sv.roomService.Search(r.Context(),
-		h.appId, param.SearchGroup, param.Queries, int(param.Limit), param.CheckJoinable, param.CheckWatchable, logger)
+		h.appId, h.userId, param.SearchGroup, param.Queries, param.BlockedIds, int(param.Limit), param.CheckJoinable, param.CheckWatchable, logger)
 	if err != nil {
 		renderErrorResponse(w, "Failed to search rooms", http.StatusInternalServerError, err, logger)
 		return
@@ -504,7 +537,12 @@ func (sv *LobbyService) handleSearchByIds(w http.ResponseWriter, r *http.Request
 	logger.Debugf("search param: %#v", param)
 	logger = logger.With(log.KeyRoomIds, param.RoomIDs)
 
-	rooms, err := sv.roomService.SearchByIds(r.Context(), h.appId, param.RoomIDs, param.Queries, logger)
+	if err := validateBlockedIds(param.BlockedIds); err != nil {
+		renderErrorResponse(w, "Too many blocked ids", http.StatusBadRequest, err, logger)
+		return
+	}
+
+	rooms, err := sv.roomService.SearchByIds(r.Context(), h.appId, h.userId, param.RoomIDs, param.Queries, param.BlockedIds, logger)
 	if err != nil {
 		renderErrorResponse(w, "Failed to list rooms", http.StatusInternalServerError, err, logger)
 		return
@@ -533,7 +571,12 @@ func (sv *LobbyService) handleSearchByNumbers(w http.ResponseWriter, r *http.Req
 	logger.Debugf("search param: %#v", param)
 	logger = logger.With(log.KeyRoomNumbers, param.RoomNumbers)
 
-	rooms, err := sv.roomService.SearchByNumbers(r.Context(), h.appId, param.RoomNumbers, param.Queries, logger)
+	if err := validateBlockedIds(param.BlockedIds); err != nil {
+		renderErrorResponse(w, "Too many blocked ids", http.StatusBadRequest, err, logger)
+		return
+	}
+
+	rooms, err := sv.roomService.SearchByNumbers(r.Context(), h.appId, h.userId, param.RoomNumbers, param.Queries, param.BlockedIds, logger)
 	if err != nil {
 		renderErrorResponse(w, "Failed to list rooms", http.StatusInternalServerError, err, logger)
 		return
@@ -596,6 +639,11 @@ func (sv *LobbyService) handleWatchRoom(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if err := validateBlockedIds(param.BlockedIds); err != nil {
+		renderErrorResponse(w, "Too many blocked ids", http.StatusBadRequest, err, logger)
+		return
+	}
+
 	macKey, err := auth.DecryptMACKey(appKey, param.EncMACKey)
 	if err != nil {
 		renderErrorResponse(w, "Failed to read MAC Key", http.StatusBadRequest, err, logger)
@@ -611,7 +659,7 @@ func (sv *LobbyService) handleWatchRoom(w http.ResponseWriter, r *http.Request) 
 	}
 	logger = logger.With(log.KeyRoom, roomId)
 
-	room, err := sv.roomService.WatchById(ctx, h.appId, roomId, param.Queries, param.ClientInfo, macKey, logger)
+	room, err := sv.roomService.WatchById(ctx, h.appId, roomId, param.Queries, param.ClientInfo, macKey, param.BlockedIds, logger)
 	if err != nil {
 		renderErrorResponse(w, "Failed to watch room", http.StatusInternalServerError, err, logger)
 		return
@@ -646,6 +694,11 @@ func (sv *LobbyService) handleWatchRoomByNumber(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	if err := validateBlockedIds(param.BlockedIds); err != nil {
+		renderErrorResponse(w, "Too many blocked ids", http.StatusBadRequest, err, logger)
+		return
+	}
+
 	macKey, err := auth.DecryptMACKey(appKey, param.EncMACKey)
 	if err != nil {
 		renderErrorResponse(w, "Failed to read MAC Key", http.StatusBadRequest, err, logger)
@@ -661,7 +714,7 @@ func (sv *LobbyService) handleWatchRoomByNumber(w http.ResponseWriter, r *http.R
 	}
 	logger = logger.With(log.KeyRoomNumber, roomNumber)
 
-	room, err := sv.roomService.WatchByNumber(ctx, h.appId, roomNumber, param.Queries, param.ClientInfo, macKey, logger)
+	room, err := sv.roomService.WatchByNumber(ctx, h.appId, roomNumber, param.Queries, param.ClientInfo, macKey, param.BlockedIds, logger)
 	if err != nil {
 		renderErrorResponse(w, "Failed to watch room", http.StatusInternalServerError, err, logger)
 		return

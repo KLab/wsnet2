@@ -3,6 +3,7 @@ package service
 import (
 	"testing"
 
+	"wsnet2/common"
 	"wsnet2/pb"
 )
 
@@ -25,5 +26,17 @@ func TestValidateClientId(t *testing.T) {
 				t.Fatalf("validateClientId = %v, want ok=%v", err, tc.ok)
 			}
 		})
+	}
+}
+
+func TestValidateBlockedIds(t *testing.T) {
+	for n, ok := range map[int]bool{
+		0:                        true,
+		common.MaxBlockedIds:     true,
+		common.MaxBlockedIds + 1: false,
+	} {
+		if err := validateBlockedIds(make([]string, n)); (err == nil) != ok {
+			t.Errorf("validateBlockedIds(%v ids) = %v, want ok=%v", n, err, ok)
+		}
 	}
 }
