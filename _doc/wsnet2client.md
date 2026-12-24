@@ -4,6 +4,8 @@
 
 - [概要](#概要)
 - [コンストラクタ](#コンストラクタ)
+- [マッチング拒否ユーザの設定](#マッチング拒否ユーザの設定)
+  - [SetBlockedIds](#setblockedids)
 - [部屋作成](#部屋作成)
   - [Create](#Create)
 - [入室](#入室)
@@ -34,6 +36,31 @@ WSNet2Client(string baseUri, string appId, string userId, string authData, IWSNe
 - `userId`: プレイヤーIDとなるID
 - `authData`: 認証情報（ゲームAPIサーバから入手）
 - `logger`: クライアント用のLogger。部屋には引き継がれない。
+
+## マッチング拒否ユーザの設定
+### SetBlockedIds
+```C#
+void SetBlockedIds(string[] blockedIds);
+```
+
+マッチングを拒否するユーザを設定します。
+
+- `blockedIds`: 拒否するユーザのIDのリスト。`null`または空のリストを渡すと解除
+
+設定したリストは、以後の部屋の作成、入室、観戦、検索に適用されます。
+設定するまでは誰も拒否しません。
+
+次のどちらかに該当する部屋には入室・観戦できず、検索結果にも含まれません。
+- 自分が拒否しているユーザが、Playerとして部屋にいる
+- 自分を拒否しているユーザが、Playerとして部屋にいる
+
+入室・観戦できなかったときは、該当する部屋が無いときと同じく`onFailed`に`RoomNotFoundException`が渡されます。
+
+補足:
+- 作成・入室したときのリストが、退室するまでその部屋で使われます。入室中に`SetBlockedIds()`を呼んでも、その部屋には反映されません
+- 観戦者のリストは観戦を始めるときの判定だけに使われます。観戦者が拒否しているユーザも、後からその部屋に入室・観戦できます
+- `CurrentRooms`には適用されません
+- リストの件数がサーバの`common.MaxBlockedIds`を超えるとリクエストが失敗します
 
 ## 部屋作成
 ### Create

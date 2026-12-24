@@ -20,6 +20,7 @@ namespace WSNet2
         string appId;
         string userId;
         AuthData authData;
+        string[] blockedIds;
         Dictionary<string, string> requestHeaders;
 
         List<Room> rooms = new List<Room>();
@@ -82,6 +83,25 @@ namespace WSNet2
         {
             this.authData = authData;
             this.requestHeaders["Authorization"] = authData.Bearer;
+        }
+
+        /// <summary>
+        ///   マッチングを拒否するユーザを設定
+        /// </summary>
+        /// <param name="blockedIds">拒否するユーザのIDのリスト。nullまたは空で解除</param>
+        /// <remarks>
+        ///   <para>
+        ///     以後の部屋の作成・入室・観戦・検索に適用される。
+        ///     自分が拒否しているPlayerや、自分を拒否しているPlayerがいる部屋には、
+        ///     入室・観戦できず（RoomNotFoundException）、検索結果にも含まれない。
+        ///   </para>
+        ///   <para>
+        ///     入室中の部屋には、入室したときのリストが退室するまで使われる。
+        ///   </para>
+        /// </remarks>
+        public void SetBlockedIds(string[] blockedIds)
+        {
+            this.blockedIds = blockedIds;
         }
 
         /// <summary>
@@ -162,6 +182,7 @@ namespace WSNet2
                 roomOption = roomOption,
                 clientInfo = new ClientInfo(userId, clientProps),
                 encryptedMACKey = authData.EncryptedMACKey,
+                blockedIds = blockedIds,
             };
 
             var content = MessagePackSerializer.Serialize(param);
@@ -194,6 +215,7 @@ namespace WSNet2
                 queries = query?.condsList,
                 clientInfo = new ClientInfo(userId, clientProps),
                 encryptedMACKey = authData.EncryptedMACKey,
+                blockedIds = blockedIds,
             };
             var content = MessagePackSerializer.Serialize(param);
 
@@ -231,6 +253,7 @@ namespace WSNet2
                 queries = query?.condsList,
                 clientInfo = new ClientInfo(userId, clientProps),
                 encryptedMACKey = authData.EncryptedMACKey,
+                blockedIds = blockedIds,
             };
             var content = MessagePackSerializer.Serialize(param);
 
@@ -262,6 +285,7 @@ namespace WSNet2
                 queries = query?.condsList,
                 clientInfo = new ClientInfo(userId, clientProps),
                 encryptedMACKey = authData.EncryptedMACKey,
+                blockedIds = blockedIds,
             };
             var content = MessagePackSerializer.Serialize(param);
 
@@ -291,6 +315,7 @@ namespace WSNet2
                 queries = query?.condsList,
                 clientInfo = new ClientInfo(userId),
                 encryptedMACKey = authData.EncryptedMACKey,
+                blockedIds = blockedIds,
             };
             var content = MessagePackSerializer.Serialize(param);
 
@@ -326,6 +351,7 @@ namespace WSNet2
                 queries = query?.condsList,
                 clientInfo = new ClientInfo(userId),
                 encryptedMACKey = authData.EncryptedMACKey,
+                blockedIds = blockedIds,
             };
             var content = MessagePackSerializer.Serialize(param);
 
@@ -378,6 +404,7 @@ namespace WSNet2
                 limit = limit,
                 checkJoinable = checkJoinable,
                 checkWatchable = checkWatchable,
+                blockedIds = blockedIds,
             };
             var content = MessagePackSerializer.Serialize(param);
 
@@ -399,6 +426,7 @@ namespace WSNet2
             {
                 ids = roomIds,
                 queries = query?.condsList,
+                blockedIds = blockedIds,
             };
             var content = MessagePackSerializer.Serialize(param);
 
@@ -420,6 +448,7 @@ namespace WSNet2
             {
                 numbers = roomNumbers,
                 queries = query?.condsList,
+                blockedIds = blockedIds,
             };
             var content = MessagePackSerializer.Serialize(param);
 

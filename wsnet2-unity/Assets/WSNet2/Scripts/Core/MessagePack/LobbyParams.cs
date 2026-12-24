@@ -14,6 +14,9 @@ namespace WSNet2
 
         [Key("emk")]
         public string encryptedMACKey;
+
+        [Key("blocked")]
+        public string[] blockedIds;
     }
 
     [MessagePackObject]
@@ -27,6 +30,9 @@ namespace WSNet2
 
         [Key("emk")]
         public string encryptedMACKey;
+
+        [Key("blocked")]
+        public string[] blockedIds;
     }
 
     [MessagePackObject]
@@ -46,6 +52,9 @@ namespace WSNet2
 
         [Key("watchable")]
         public bool checkWatchable;
+
+        [Key("blocked")]
+        public string[] blockedIds;
     }
 
     [MessagePackObject]
@@ -56,6 +65,9 @@ namespace WSNet2
 
         [Key("query")]
         public List<List<Query.Condition>> queries;
+
+        [Key("blocked")]
+        public string[] blockedIds;
     }
 
     [MessagePackObject]
@@ -66,6 +78,9 @@ namespace WSNet2
 
         [Key("query")]
         public List<List<Query.Condition>> queries;
+
+        [Key("blocked")]
+        public string[] blockedIds;
     }
 
     [MessagePackObject]
