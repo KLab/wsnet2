@@ -43,7 +43,7 @@ func main() {
 	}
 
 	room, conn, err := client.Create(
-		ctx, accessInfo, roomOption, clientInfo,
+		ctx, accessInfo, roomOption, clientInfo, nil,
 		func(err error) { fmt.Printf("warning: %+v\n", err) })
 	if err != nil {
 		panic(err)
