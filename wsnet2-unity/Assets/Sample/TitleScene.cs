@@ -53,7 +53,7 @@ namespace Sample
         static TitleScene()
         {
             StaticCompositeResolver.Instance.Register(
-                GeneratedResolver.Instance, StandardResolver.Instance);
+                GeneratedMessagePackResolver.Instance, StandardResolver.Instance);
 
             var option = MessagePackSerializerOptions.Standard.WithResolver(StaticCompositeResolver.Instance);
 
