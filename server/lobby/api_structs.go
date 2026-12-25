@@ -10,12 +10,14 @@ type CreateParam struct {
 	RoomOption *pb.RoomOption `json:"room"`
 	ClientInfo *pb.ClientInfo `json:"client"`
 	EncMACKey  string         `json:"emk"`
+	BlockedIds []string       `json:"blocked,omitempty"`
 }
 
 type JoinParam struct {
 	Queries    []PropQueries  `json:"query"`
 	ClientInfo *pb.ClientInfo `json:"client"`
 	EncMACKey  string         `json:"emk"`
+	BlockedIds []string       `json:"blocked,omitempty"`
 }
 
 type SearchParam struct {
@@ -24,16 +26,19 @@ type SearchParam struct {
 	Limit          uint32        `json:"limit"`
 	CheckJoinable  bool          `json:"joinable,omitempty"`
 	CheckWatchable bool          `json:"watchable,omitempty"`
+	BlockedIds     []string      `json:"blocked,omitempty"`
 }
 
 type SearchByIdsParam struct {
-	RoomIDs []string      `json:"ids"`
-	Queries []PropQueries `json:"query"`
+	RoomIDs    []string      `json:"ids"`
+	Queries    []PropQueries `json:"query"`
+	BlockedIds []string      `json:"blocked,omitempty"`
 }
 
 type SearchByNumbersParam struct {
 	RoomNumbers []int32       `json:"numbers"`
 	Queries     []PropQueries `json:"query"`
+	BlockedIds  []string      `json:"blocked,omitempty"`
 }
 
 type SearchCurrentRoomsParam struct {

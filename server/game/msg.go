@@ -37,15 +37,19 @@ type JoinedInfo struct {
 	Client   *Client
 	MasterId ClientID
 	Deadline time.Duration
+
+	// BlockLists : 各Playerのマッチング拒否ユーザ. Hubにのみ渡す
+	BlockLists []*pb.BlockList
 }
 
 // MsgCreate : 部屋作成メッセージ
 // gRPCリクエストよりwsnet内で発生
 type MsgCreate struct {
-	Info   *pb.ClientInfo
-	MACKey string
-	Joined chan<- *JoinedInfo
-	Err    chan<- ErrorWithCode
+	Info    *pb.ClientInfo
+	MACKey  string
+	Blocked []string
+	Joined  chan<- *JoinedInfo
+	Err     chan<- ErrorWithCode
 }
 
 func (*MsgCreate) msg() {}
@@ -57,10 +61,11 @@ func (m *MsgCreate) SenderID() ClientID {
 // MsgJoin : 入室メッセージ
 // gRPCリクエストよりwsnet内で発生
 type MsgJoin struct {
-	Info   *pb.ClientInfo
-	MACKey string
-	Joined chan<- *JoinedInfo
-	Err    chan<- ErrorWithCode
+	Info    *pb.ClientInfo
+	MACKey  string
+	Blocked []string
+	Joined  chan<- *JoinedInfo
+	Err     chan<- ErrorWithCode
 }
 
 func (*MsgJoin) msg() {}
@@ -72,10 +77,11 @@ func (m *MsgJoin) SenderID() ClientID {
 // MsgWatch : 観戦入室メッセージ
 // gRPCリクエストよりwsnet内で発生
 type MsgWatch struct {
-	Info   *pb.ClientInfo
-	MACKey string
-	Joined chan<- *JoinedInfo
-	Err    chan<- ErrorWithCode
+	Info    *pb.ClientInfo
+	MACKey  string
+	Blocked []string
+	Joined  chan<- *JoinedInfo
+	Err     chan<- ErrorWithCode
 }
 
 func (*MsgWatch) msg() {}

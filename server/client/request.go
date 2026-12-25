@@ -33,11 +33,12 @@ var (
 )
 
 // Create : Roomを作成して入室
-func Create(ctx context.Context, accinfo *AccessInfo, roomopt *pb.RoomOption, clinfo *pb.ClientInfo, warn func(error)) (*Room, *Connection, error) {
+func Create(ctx context.Context, accinfo *AccessInfo, roomopt *pb.RoomOption, clinfo *pb.ClientInfo, blockedIds []string, warn func(error)) (*Room, *Connection, error) {
 	param := lobby.CreateParam{
 		RoomOption: roomopt,
 		ClientInfo: clinfo,
 		EncMACKey:  accinfo.EncMACKey,
+		BlockedIds: blockedIds,
 	}
 
 	res, err := lobbyRequest(ctx, accinfo, "/rooms", param)
@@ -49,11 +50,12 @@ func Create(ctx context.Context, accinfo *AccessInfo, roomopt *pb.RoomOption, cl
 }
 
 // Join : RoomIDを指定して入室
-func Join(ctx context.Context, accinfo *AccessInfo, roomid string, query *Query, clinfo *pb.ClientInfo, warn func(error)) (*Room, *Connection, error) {
+func Join(ctx context.Context, accinfo *AccessInfo, roomid string, query *Query, clinfo *pb.ClientInfo, blockedIds []string, warn func(error)) (*Room, *Connection, error) {
 	param := lobby.JoinParam{
 		Queries:    []lobby.PropQueries(*query),
 		ClientInfo: clinfo,
 		EncMACKey:  accinfo.EncMACKey,
+		BlockedIds: blockedIds,
 	}
 
 	res, err := lobbyRequest(ctx, accinfo, "/rooms/join/id/"+roomid, param)
@@ -65,11 +67,12 @@ func Join(ctx context.Context, accinfo *AccessInfo, roomid string, query *Query,
 }
 
 // JoinByNumber : 部屋番号で入室
-func JoinByNumber(ctx context.Context, accinfo *AccessInfo, number int32, query *Query, clinfo *pb.ClientInfo, warn func(error)) (*Room, *Connection, error) {
+func JoinByNumber(ctx context.Context, accinfo *AccessInfo, number int32, query *Query, clinfo *pb.ClientInfo, blockedIds []string, warn func(error)) (*Room, *Connection, error) {
 	param := lobby.JoinParam{
 		Queries:    []lobby.PropQueries(*query),
 		ClientInfo: clinfo,
 		EncMACKey:  accinfo.EncMACKey,
+		BlockedIds: blockedIds,
 	}
 
 	res, err := lobbyRequest(ctx, accinfo, fmt.Sprintf("/rooms/join/number/%d", number), param)
@@ -81,11 +84,12 @@ func JoinByNumber(ctx context.Context, accinfo *AccessInfo, number int32, query 
 }
 
 // RandomJoin : 部屋をgroup検索してランダム入室
-func RandomJoin(ctx context.Context, accinfo *AccessInfo, group uint32, query *Query, clinfo *pb.ClientInfo, warn func(error)) (*Room, *Connection, error) {
+func RandomJoin(ctx context.Context, accinfo *AccessInfo, group uint32, query *Query, clinfo *pb.ClientInfo, blockedIds []string, warn func(error)) (*Room, *Connection, error) {
 	param := lobby.JoinParam{
 		Queries:    []lobby.PropQueries(*query),
 		ClientInfo: clinfo,
 		EncMACKey:  accinfo.EncMACKey,
+		BlockedIds: blockedIds,
 	}
 
 	res, err := lobbyRequest(ctx, accinfo, fmt.Sprintf("/rooms/join/random/%d", group), param)
@@ -97,7 +101,7 @@ func RandomJoin(ctx context.Context, accinfo *AccessInfo, group uint32, query *Q
 }
 
 // Watch : RoomIDを指定して観戦入室
-func Watch(ctx context.Context, accinfo *AccessInfo, roomid string, query *Query, warn func(error)) (*Room, *Connection, error) {
+func Watch(ctx context.Context, accinfo *AccessInfo, roomid string, query *Query, blockedIds []string, warn func(error)) (*Room, *Connection, error) {
 	var q []lobby.PropQueries
 	if query != nil {
 		q = []lobby.PropQueries(*query)
@@ -106,6 +110,7 @@ func Watch(ctx context.Context, accinfo *AccessInfo, roomid string, query *Query
 		Queries:    q,
 		ClientInfo: &pb.ClientInfo{Id: accinfo.UserId},
 		EncMACKey:  accinfo.EncMACKey,
+		BlockedIds: blockedIds,
 	}
 
 	res, err := lobbyRequest(ctx, accinfo, "/rooms/watch/id/"+roomid, param)
@@ -146,7 +151,7 @@ func WatchDirect(ctx context.Context, grpccon *grpc.ClientConn, wshost, appid, r
 }
 
 // WatchByNumber : 部屋番号で観戦入室
-func WatchByNumber(ctx context.Context, accinfo *AccessInfo, number int32, query *Query, warn func(error)) (*Room, *Connection, error) {
+func WatchByNumber(ctx context.Context, accinfo *AccessInfo, number int32, query *Query, blockedIds []string, warn func(error)) (*Room, *Connection, error) {
 	var q []lobby.PropQueries
 	if query != nil {
 		q = []lobby.PropQueries(*query)
@@ -155,6 +160,7 @@ func WatchByNumber(ctx context.Context, accinfo *AccessInfo, number int32, query
 		Queries:    q,
 		ClientInfo: &pb.ClientInfo{Id: accinfo.UserId},
 		EncMACKey:  accinfo.EncMACKey,
+		BlockedIds: blockedIds,
 	}
 
 	res, err := lobbyRequest(ctx, accinfo, fmt.Sprintf("/rooms/watch/number/%d", number), param)

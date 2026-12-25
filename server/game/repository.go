@@ -24,9 +24,11 @@ import (
 )
 
 var (
-	roomInsertQuery        string
-	roomUpdateQuery        string
-	roomHistoryInsertQuery string
+	roomInsertQuery         string
+	roomUpdateQuery         string
+	roomHistoryInsertQuery  string
+	memberFilterInsertQuery string
+	memberFilterUpdateQuery string
 
 	randsrc *rand.Rand
 	murand  sync.Mutex
@@ -78,6 +80,22 @@ func initQueries() {
 		roomHistoryInsertQuery = fmt.Sprintf("INSERT INTO room_history (%s) VALUES (:%s)",
 			strings.Join(cols, ","), strings.Join(cols, ",:"))
 	}
+
+	// room_member_filter
+	{
+		cols := dbCols(reflect.TypeOf(memberFilter{}))
+		memberFilterInsertQuery = fmt.Sprintf("INSERT INTO room_member_filter (%s) VALUES (:%s)",
+			strings.Join(cols, ","), strings.Join(cols, ",:"))
+
+		var sets []string
+		for _, c := range cols {
+			if c != "room_id" {
+				sets = append(sets, c+"=:"+c)
+			}
+		}
+		// 部屋の削除後にレコードが復活しないようにUPSERTにはしない
+		memberFilterUpdateQuery = fmt.Sprintf("UPDATE room_member_filter SET %s WHERE room_id=:room_id", strings.Join(sets, ","))
+	}
 }
 
 func RandomHex(n int) string {
@@ -114,6 +132,9 @@ func NewRepos(db *sqlx.DB, conf *config.GameConf, hostId uint32) (map[pb.AppId]*
 	if _, err := db.Exec("DELETE FROM `room` WHERE host_id=?", hostId); err != nil {
 		return nil, xerrors.Errorf("delete rooms: %w", err)
 	}
+	if _, err := db.Exec("DELETE FROM `room_member_filter` WHERE host_id=?", hostId); err != nil {
+		return nil, xerrors.Errorf("delete member filters: %w", err)
+	}
 	query := "SELECT id, `key` FROM app"
 	var apps []*pb.App
 	err := db.Select(&apps, query)
@@ -136,7 +157,7 @@ func NewRepos(db *sqlx.DB, conf *config.GameConf, hostId uint32) (map[pb.AppId]*
 	return repos, nil
 }
 
-func (repo *Repository) CreateRoom(ctx context.Context, op *pb.RoomOption, master *pb.ClientInfo, macKey string) (*pb.JoinedRoomRes, ErrorWithCode) {
+func (repo *Repository) CreateRoom(ctx context.Context, op *pb.RoomOption, master *pb.ClientInfo, macKey string, blocked []string) (*pb.JoinedRoomRes, ErrorWithCode) {
 	ctx, cancel := context.WithTimeout(ctx, time.Second*5)
 	defer cancel()
 
@@ -164,6 +185,16 @@ func (repo *Repository) CreateRoom(ctx context.Context, op *pb.RoomOption, maste
 		return nil, ewc
 	}
 
+	if err := repo.insertMemberFilter(ctx, tx, &memberFilter{
+		RoomID:  info.Id,
+		HostID:  info.HostId,
+		Players: common.StringList[ClientID]{ClientID(master.Id)},
+		Blocked: newClientIdSet(blocked).list(),
+	}); err != nil {
+		tx.Rollback()
+		return nil, WithCode(err, codes.Internal)
+	}
+
 	loglevel := log.CurrentLevel()
 	if op.LogLevel > 0 {
 		loglevel = log.Level(op.LogLevel)
@@ -171,7 +202,7 @@ func (repo *Repository) CreateRoom(ctx context.Context, op *pb.RoomOption, maste
 	logger := log.Get(loglevel).With(log.KeyApp, repo.app.Id, log.KeyRoom, info.Id)
 	logger.Infof("new room: %v, num=%v, master=%v", info.Id, info.Number.Number, master.Id)
 
-	room, joined, ewc := NewRoom(ctx, repo, info, master, macKey, op.ClientDeadline, repo.conf, logger)
+	room, joined, ewc := NewRoom(ctx, repo, info, master, macKey, blocked, op.ClientDeadline, repo.conf, logger)
 	if ewc != nil {
 		tx.Rollback()
 		return nil, WithCode(xerrors.Errorf("NewRoom: %w", ewc), ewc.Code())
@@ -194,6 +225,9 @@ func (repo *Repository) CreateRoom(ctx context.Context, op *pb.RoomOption, maste
 		if err != nil {
 			logger.Errorf("delete room (%v): %+v", room.Id, err)
 		}
+		if err := repo.deleteMemberFilter(room.Id); err != nil {
+			logger.Errorf("delete room (%v): %+v", room.Id, err)
+		}
 		return nil, WithCode(
 			xerrors.Errorf("reached to the max_rooms"), codes.ResourceExhausted)
 	}
@@ -213,15 +247,15 @@ func (repo *Repository) CreateRoom(ctx context.Context, op *pb.RoomOption, maste
 	}, nil
 }
 
-func (repo *Repository) JoinRoom(ctx context.Context, id string, client *pb.ClientInfo, macKey string) (*pb.JoinedRoomRes, ErrorWithCode) {
-	return repo.joinRoom(ctx, id, client, macKey, true)
+func (repo *Repository) JoinRoom(ctx context.Context, id string, client *pb.ClientInfo, macKey string, blocked []string) (*pb.JoinedRoomRes, ErrorWithCode) {
+	return repo.joinRoom(ctx, id, client, macKey, blocked, true)
 }
 
-func (repo *Repository) WatchRoom(ctx context.Context, id string, client *pb.ClientInfo, macKey string) (*pb.JoinedRoomRes, ErrorWithCode) {
-	return repo.joinRoom(ctx, id, client, macKey, false)
+func (repo *Repository) WatchRoom(ctx context.Context, id string, client *pb.ClientInfo, macKey string, blocked []string) (*pb.JoinedRoomRes, ErrorWithCode) {
+	return repo.joinRoom(ctx, id, client, macKey, blocked, false)
 }
 
-func (repo *Repository) joinRoom(ctx context.Context, id string, client *pb.ClientInfo, macKey string, isPlayer bool) (*pb.JoinedRoomRes, ErrorWithCode) {
+func (repo *Repository) joinRoom(ctx context.Context, id string, client *pb.ClientInfo, macKey string, blocked []string, isPlayer bool) (*pb.JoinedRoomRes, ErrorWithCode) {
 	ctx, cancel := context.WithTimeout(ctx, time.Second*5)
 	defer cancel()
 
@@ -242,9 +276,9 @@ func (repo *Repository) joinRoom(ctx context.Context, id string, client *pb.Clie
 	errch := make(chan ErrorWithCode, 1)
 	var msg Msg
 	if isPlayer {
-		msg = &MsgJoin{client, macKey, jch, errch}
+		msg = &MsgJoin{client, macKey, blocked, jch, errch}
 	} else {
-		msg = &MsgWatch{client, macKey, jch, errch}
+		msg = &MsgWatch{client, macKey, blocked, jch, errch}
 	}
 
 	select {
@@ -289,6 +323,8 @@ func (repo *Repository) joinRoom(ctx context.Context, id string, client *pb.Clie
 		AuthKey:  cli.authKey,
 		MasterId: string(joined.MasterId),
 		Deadline: uint32(joined.Deadline / time.Second),
+
+		BlockLists: joined.BlockLists,
 	}, nil
 }
 
@@ -347,6 +383,40 @@ func (repo *Repository) updateRoomInfo(ri *pb.RoomInfo, conn *sqlx.Conn, logger 
 	}
 }
 
+// memberFilter : Lobbyが検索時に拒否関係を判定するための情報 (room_member_filterテーブル)
+type memberFilter struct {
+	RoomID  string                      `db:"room_id"`
+	HostID  uint32                      `db:"host_id"`
+	Rev     uint32                      `db:"rev"`
+	Players common.StringList[ClientID] `db:"players"`
+	Blocked common.StringList[ClientID] `db:"blocked"`
+}
+
+func (repo *Repository) insertMemberFilter(ctx context.Context, tx *sqlx.Tx, f *memberFilter) error {
+	if _, err := tx.NamedExecContext(ctx, memberFilterInsertQuery, f); err != nil {
+		return xerrors.Errorf("insert member filter: %w", err)
+	}
+	return nil
+}
+
+func (repo *Repository) updateMemberFilter(ctx context.Context, conn *sqlx.Conn, f *memberFilter) error {
+	q, args, err := sqlx.Named(memberFilterUpdateQuery, f)
+	if err != nil {
+		return xerrors.Errorf("member filter query: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, q, args...); err != nil {
+		return xerrors.Errorf("update member filter: %w", err)
+	}
+	return nil
+}
+
+func (repo *Repository) deleteMemberFilter(roomId string) error {
+	if _, err := repo.db.Exec("DELETE FROM room_member_filter WHERE room_id=?", roomId); err != nil {
+		return xerrors.Errorf("delete member filter: %w", err)
+	}
+	return nil
+}
+
 type roomHistory struct {
 	AppID        string        `db:"app_id"`
 	HostID       uint32        `db:"host_id"`
@@ -366,6 +436,9 @@ func (repo *Repository) deleteRoom(room *Room) {
 	if err != nil {
 		room.logger.Errorf("delete room record (%v): %+v", room.Id, err)
 		return
+	}
+	if err := repo.deleteMemberFilter(room.Id); err != nil {
+		room.logger.Errorf("delete room record (%v): %+v", room.Id, err)
 	}
 
 	// room_history テーブルに クローズしたルーム情報を保存する

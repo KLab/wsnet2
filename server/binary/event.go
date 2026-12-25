@@ -91,8 +91,13 @@ func IsSystemEvent(ev Event) bool {
 	return ev.Type() < regularEvType
 }
 
-func IsRegularEvent(ev Event) bool {
-	return ev.Type() >= regularEvType && ev.Type() < responseEvType
+// IsRegularEvent : RegularEventならそれを返す (ResponseEventは含まない)
+func IsRegularEvent(ev Event) (*RegularEvent, bool) {
+	if ev.Type() < regularEvType || ev.Type() >= responseEvType {
+		return nil, false
+	}
+	rev, ok := ev.(*RegularEvent)
+	return rev, ok
 }
 
 func IsResponseEvent(ev Event) bool {
@@ -293,6 +298,59 @@ func UnmarshalEvRejoinedPayload(payload []byte) (*pb.ClientInfo, error) {
 	um.Props = payload
 
 	return &um, nil
+}
+
+// AppendBlockedIds : EvJoined/EvRejoinedのpayload末尾に拒否リストを付加したイベントを作る (game->hub用)
+// 拒否リストは他のクライアントに見せてはならないので、Hubは SplitBlockedIds で取り除いてから転送すること
+// Listは255件までしか格納できないため使わない
+// additional payload:
+//   - UInt: count
+//   - repeat: Str8: user ID
+func AppendBlockedIds[T ~string](ev *RegularEvent, blocked []T) *RegularEvent {
+	payload := append([]byte(nil), ev.payload...)
+	payload = append(payload, MarshalUInt(int64(len(blocked)))...)
+	for _, id := range blocked {
+		payload = append(payload, MarshalStr8(string(id))...)
+	}
+	return &RegularEvent{ev.etype, payload}
+}
+
+// SplitBlockedIds : EvJoined/EvRejoinedを拒否リストを除いたイベントと拒否リストに分ける
+// 拒否リストが付加されていないときはnilを返す
+func SplitBlockedIds(ev Event) (*RegularEvent, []string, error) {
+	payload := ev.Payload()
+
+	// client id
+	_, pos, e := UnmarshalAs(payload, TypeStr8)
+	if e != nil {
+		return nil, nil, xerrors.Errorf("Invalid %v payload (client id): %w", ev.Type(), e)
+	}
+	// client props
+	_, l, e := UnmarshalNullDict(payload[pos:])
+	if e != nil {
+		return nil, nil, xerrors.Errorf("Invalid %v payload (client props): %w", ev.Type(), e)
+	}
+	pos += l
+	orig := &RegularEvent{ev.Type(), payload[:pos:pos]}
+	if len(payload) == pos {
+		return orig, nil, nil
+	}
+
+	d, l, e := UnmarshalAs(payload[pos:], TypeUInt)
+	if e != nil {
+		return nil, nil, xerrors.Errorf("Invalid %v payload (blocked count): %w", ev.Type(), e)
+	}
+	pos += l
+	var blocked []string
+	for i := range d.(int64) {
+		id, l, e := UnmarshalAs(payload[pos:], TypeStr8)
+		if e != nil {
+			return nil, nil, xerrors.Errorf("Invalid %v payload (blocked[%v]): %w", ev.Type(), i, e)
+		}
+		pos += l
+		blocked = append(blocked, id.(string))
+	}
+	return orig, blocked, nil
 }
 
 func NewEvLeft(cliId, masterId, cause string) *RegularEvent {

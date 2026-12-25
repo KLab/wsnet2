@@ -28,6 +28,7 @@ const (
 	ScenarioSearchCurrent    = 104
 	ScenarioClientProp       = 105
 	ScenarioRejoin           = 106
+	ScenarioBlockedGroup     = 107
 
 	SoakSearchGroup = 200
 
@@ -162,7 +163,7 @@ func createRoom(ctx context.Context, owner string, roomopt *pb.RoomOption) (*cli
 
 	cinfo := &pb.ClientInfo{Id: owner}
 
-	return client.Create(ctx, accinfo, roomopt, cinfo, nil)
+	return client.Create(ctx, accinfo, roomopt, cinfo, nil, nil)
 }
 
 // joinRoom joins the player to the room
@@ -178,7 +179,7 @@ func joinRoom(ctx context.Context, player, roomId string, query *client.Query) (
 
 	cinfo := &pb.ClientInfo{Id: player}
 
-	return client.Join(ctx, accinfo, roomId, query, cinfo, nil)
+	return client.Join(ctx, accinfo, roomId, query, cinfo, nil, nil)
 }
 
 // joinByNumber joins the player to a room specified by the number
@@ -194,7 +195,7 @@ func joinByNumber(ctx context.Context, player string, number int32, query *clien
 
 	cinfo := &pb.ClientInfo{Id: player}
 
-	return client.JoinByNumber(ctx, accinfo, number, query, cinfo, nil)
+	return client.JoinByNumber(ctx, accinfo, number, query, cinfo, nil, nil)
 }
 
 // joinRandom joins the player to a room randomly
@@ -206,7 +207,7 @@ func joinRandom(ctx context.Context, player string, group uint32, query *client.
 
 	cinfo := &pb.ClientInfo{Id: player}
 
-	return client.RandomJoin(ctx, accinfo, group, query, cinfo, nil)
+	return client.RandomJoin(ctx, accinfo, group, query, cinfo, nil, nil)
 }
 
 // watchRoom joins the watcher to the room
@@ -220,7 +221,7 @@ func watchRoom(ctx context.Context, watcher, roomId string, query *client.Query)
 		query = client.NewQuery()
 	}
 
-	return client.Watch(ctx, accinfo, roomId, query, nil)
+	return client.Watch(ctx, accinfo, roomId, query, nil, nil)
 }
 
 // watchByNumber joins the watcher to a room specified by the number
@@ -234,7 +235,7 @@ func watchByNumber(ctx context.Context, watcher string, number int32, query *cli
 		query = client.NewQuery()
 	}
 
-	return client.WatchByNumber(ctx, accinfo, number, query, nil)
+	return client.WatchByNumber(ctx, accinfo, number, query, nil, nil)
 }
 
 // searchCurrent search current rooms

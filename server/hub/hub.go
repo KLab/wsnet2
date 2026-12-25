@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -210,10 +211,22 @@ Loop:
 			if err := h.room.Update(ev); err != nil {
 				h.logger.Errorf("room update: %+v", err)
 			}
-			if binary.IsRegularEvent(ev) {
-				h.logger.Debugf("broadcast: %v", ev.Type())
-				h.broadcast(ev.(*binary.RegularEvent))
+			rev, ok := binary.IsRegularEvent(ev)
+			if !ok {
+				continue
 			}
+			switch rev.Type() {
+			case binary.EvTypeJoined, binary.EvTypeRejoined:
+				// 拒否リストは観戦者に見せない
+				var err error
+				rev, _, err = binary.SplitBlockedIds(rev)
+				if err != nil {
+					h.logger.Errorf("split blocked ids: %+v", err)
+					continue
+				}
+			}
+			h.logger.Debugf("broadcast: %v", rev.Type())
+			h.broadcast(rev)
 		}
 	}
 	h.drainMsg()
@@ -268,6 +281,16 @@ func (h *Hub) dispatchMsg(msg game.Msg) {
 	}
 }
 
+// isBlocked : 観戦しようとしているユーザと部屋にいるPlayerの間に拒否関係があるか.
+func (h *Hub) isBlocked(id ClientID, blocked []string) bool {
+	for pid, p := range h.room.Players {
+		if slices.Contains(blocked, pid) || slices.Contains(p.BlockedIds, string(id)) {
+			return true
+		}
+	}
+	return false
+}
+
 // broadcast : 全員に送信.
 func (h *Hub) broadcast(ev *binary.RegularEvent) {
 	errs := map[game.ClientID]string{}
@@ -293,6 +316,13 @@ func (h *Hub) msgWatch(msg *game.MsgWatch) {
 	if _, ok := h.room.Players[string(msg.SenderID())]; ok {
 		err := xerrors.Errorf("Watcher already exists as a player. room=%v, client=%v", h.ID(), msg.SenderID())
 		msg.Err <- game.WithCode(err, codes.AlreadyExists)
+		return
+	}
+
+	if h.isBlocked(msg.SenderID(), msg.Blocked) {
+		// 拒否されたことがクライアントに伝わらないよう、watchableでないときと同じコードにする
+		err := xerrors.Errorf("Blocked. room=%v, client=%v", h.ID(), msg.SenderID())
+		msg.Err <- game.NormalWithCode(err, codes.FailedPrecondition)
 		return
 	}
 

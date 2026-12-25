@@ -49,6 +49,16 @@ CREATE TABLE room (
   KEY `idx_search_group` (`app_id`, `search_group`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+DROP TABLE IF EXISTS `room_member_filter`;
+CREATE TABLE `room_member_filter` (
+  `room_id` VARCHAR(32) PRIMARY KEY,
+  `host_id` INTEGER UNSIGNED NOT NULL,
+  `rev`     INTEGER UNSIGNED NOT NULL,
+  `players` JSON NOT NULL,
+  `blocked` JSON NOT NULL,
+  KEY `idx_host` (`host_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 DROP TABLE IF EXISTS `room_history`;
 CREATE TABLE `room_history` (
   `id` BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,

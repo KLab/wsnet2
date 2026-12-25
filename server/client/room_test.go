@@ -224,3 +224,24 @@ func TestRoom_Update_onEvPong(t *testing.T) {
 		t.Fatalf("Watchers = %v, wants %v", room.Watchers, watchers)
 	}
 }
+
+func TestRoom_Update_BlockedIds(t *testing.T) {
+	cli := &pb.ClientInfo{Id: "user3", Props: binary.MarshalDict(binary.Dict{})}
+	room := newRoom()
+
+	for _, test := range []struct {
+		ev   *binary.RegularEvent
+		want []string
+	}{
+		{binary.AppendBlockedIds(binary.NewEvJoined(cli), []string{"a", "b"}), []string{"a", "b"}},
+		{binary.AppendBlockedIds(binary.NewEvRejoined(cli), []string{"c"}), []string{"c"}},
+		{binary.NewEvRejoined(cli), nil},
+	} {
+		if err := room.Update(test.ev); err != nil {
+			t.Fatalf("%v: %v", test.ev.Type(), err)
+		}
+		if got := room.Players["user3"].BlockedIds; !reflect.DeepEqual(got, test.want) {
+			t.Fatalf("%v: BlockedIds = %v, wants %v", test.ev.Type(), got, test.want)
+		}
+	}
+}

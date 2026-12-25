@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"time"
 	"wsnet2/binary"
 	"wsnet2/client"
@@ -22,6 +23,7 @@ import (
 //   - 入室
 //   - メッセージ送信
 //   - Kick
+//   - マッチング拒否
 var scenarioCmd = &cobra.Command{
 	Use:   "scenario",
 	Short: "Run scenario test",
@@ -39,6 +41,7 @@ var scenarios = map[string]func(context.Context) error{
 	"SearchCurrent": scenarioSearchCurrent,
 	"ClientProp":    scenarioClientProp,
 	"Rejoin":        scenarioRejoin,
+	"Blocked":       scenarioBlocked,
 }
 
 var scenarioNoWatcher bool
@@ -888,5 +891,168 @@ func scenarioRejoin(ctx context.Context) error {
 	logger.Info("rejoin: player1 closed")
 
 	logger.Info("rejoin ok")
+	return nil
+}
+
+// scenarioBlocked : マッチング拒否ユーザのテスト
+func scenarioBlocked(ctx context.Context) error {
+	logger.Infof("=== Scenario Blocked ===")
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	acc, err := client.GenAccessInfo(lobbyURL, appId, appKey, "blocked_master")
+	if err != nil {
+		return fmt.Errorf("blocked: %w", err)
+	}
+	room, master, err := client.Create(ctx, acc, &pb.RoomOption{
+		Visible:     true,
+		Joinable:    true,
+		Watchable:   true,
+		WithNumber:  true,
+		SearchGroup: ScenarioBlockedGroup,
+	}, &pb.ClientInfo{Id: acc.UserId}, []string{"blocked_bad"}, nil)
+	if err != nil {
+		return fmt.Errorf("blocked: create: %w", err)
+	}
+	discardEvents(master)
+	defer func() { cleanupConn(ctx, master) }() // 再入室で差し替わったmasterで退室
+	logger.Infof("blocked: room=%v", room.Id)
+
+	query := client.NewQuery()
+	// check : 検索・入室・観戦の可否を確認する
+	check := func(ok bool, userId string, blocked ...string) error {
+		acc, err := client.GenAccessInfo(lobbyURL, appId, appKey, userId)
+		if err != nil {
+			return err
+		}
+		cinfo := &pb.ClientInfo{Id: userId}
+
+		rooms, err := client.Search(ctx, acc, &lobby.SearchParam{SearchGroup: ScenarioBlockedGroup, BlockedIds: blocked})
+		if err != nil && !errors.Is(err, client.ErrNoRoomFound) {
+			return fmt.Errorf("search: %w", err)
+		}
+		found := slices.ContainsFunc(rooms, func(r *pb.RoomInfo) bool { return r.Id == room.Id })
+		if found != ok {
+			return fmt.Errorf("search: found=%v, wants %v", found, ok)
+		}
+
+		type enter func() (*client.Room, *client.Connection, error)
+		enters := map[string]enter{
+			"join by id": func() (*client.Room, *client.Connection, error) {
+				return client.Join(ctx, acc, room.Id, query, cinfo, blocked, nil)
+			},
+			"join by number": func() (*client.Room, *client.Connection, error) {
+				return client.JoinByNumber(ctx, acc, *room.Number, query, cinfo, blocked, nil)
+			},
+			"random join": func() (*client.Room, *client.Connection, error) {
+				return client.RandomJoin(ctx, acc, ScenarioBlockedGroup, query, cinfo, blocked, nil)
+			},
+		}
+		if !scenarioNoWatcher {
+			enters["watch by id"] = func() (*client.Room, *client.Connection, error) {
+				return client.Watch(ctx, acc, room.Id, query, blocked, nil)
+			}
+			enters["watch by number"] = func() (*client.Room, *client.Connection, error) {
+				return client.WatchByNumber(ctx, acc, *room.Number, query, blocked, nil)
+			}
+		}
+		for name, f := range enters {
+			_, conn, err := f()
+			cleanupConn(ctx, conn)
+			if ok && err != nil {
+				return fmt.Errorf("%v: %w", name, err)
+			}
+			if !ok && !errors.Is(err, client.ErrNoRoomFound) {
+				return fmt.Errorf("%v: wants NoRoomFound: %v", name, err)
+			}
+			// 退室がHubとDBに反映されるのを待つ
+			time.Sleep(100 * time.Millisecond)
+		}
+		return nil
+	}
+
+	if err := check(false, "blocked_bad"); err != nil {
+		return fmt.Errorf("blocked: blocked by master: %w", err)
+	}
+	logger.Info("blocked: blocked by master ok")
+
+	if err := check(false, "blocked_user", "blocked_other", "blocked_master"); err != nil {
+		return fmt.Errorf("blocked: user blocks master: %w", err)
+	}
+	logger.Info("blocked: user blocks master ok")
+
+	if err := check(true, "blocked_user", "blocked_other"); err != nil {
+		return fmt.Errorf("blocked: no relation: %w", err)
+	}
+	logger.Info("blocked: no relation ok")
+
+	// 既に部屋にいる場合は、拒否関係があっても再入室できる
+	join := func(userId string, blocked ...string) (*client.Connection, error) {
+		acc, err := client.GenAccessInfo(lobbyURL, appId, appKey, userId)
+		if err != nil {
+			return nil, err
+		}
+		_, conn, err := client.Join(ctx, acc, room.Id, query, &pb.ClientInfo{Id: userId}, blocked, nil)
+		if err != nil {
+			return nil, err
+		}
+		discardEvents(conn)
+		return conn, nil
+	}
+
+	player, err := join("blocked_player")
+	if err != nil {
+		return fmt.Errorf("blocked: player join: %w", err)
+	}
+	defer func() { cleanupConn(ctx, player) }()
+
+	conn, err := join("blocked_player", "blocked_master", "blocked_other")
+	if err != nil {
+		return fmt.Errorf("blocked: player rejoin: %w", err)
+	}
+	player = conn
+	logger.Info("blocked: player rejoin ok")
+
+	// 再入室時のリストに差し替わっている
+	if conn, err := join("blocked_other"); !errors.Is(err, client.ErrNoRoomFound) {
+		cleanupConn(ctx, conn)
+		return fmt.Errorf("blocked: other wants NoRoomFound: %v", err)
+	}
+	logger.Info("blocked: list replaced ok")
+
+	conn, err = join("blocked_master", "blocked_player")
+	if err != nil {
+		return fmt.Errorf("blocked: master rejoin: %w", err)
+	}
+	master = conn
+	logger.Info("blocked: master rejoin ok")
+	time.Sleep(time.Second) // DBへの書き込みが非同期なのでちょっと待つ
+
+	// 互いに拒否していても、自分のいる部屋は検索やランダム入室の対象になる
+	acc, err = client.GenAccessInfo(lobbyURL, appId, appKey, "blocked_player")
+	if err != nil {
+		return fmt.Errorf("blocked: %w", err)
+	}
+	blocked := []string{"blocked_master"}
+	rooms, err := client.Search(ctx, acc, &lobby.SearchParam{SearchGroup: ScenarioBlockedGroup, BlockedIds: blocked})
+	if err != nil {
+		return fmt.Errorf("blocked: search own room: %w", err)
+	}
+	if !slices.ContainsFunc(rooms, func(r *pb.RoomInfo) bool { return r.Id == room.Id }) {
+		return fmt.Errorf("blocked: search own room: not found")
+	}
+	room2, conn, err := client.RandomJoin(
+		ctx, acc, ScenarioBlockedGroup, query, &pb.ClientInfo{Id: acc.UserId}, blocked, nil)
+	if err != nil {
+		return fmt.Errorf("blocked: random rejoin: %w", err)
+	}
+	discardEvents(conn)
+	player = conn
+	if room2.Id != room.Id {
+		return fmt.Errorf("blocked: random rejoin: room=%v, wants %v", room2.Id, room.Id)
+	}
+	logger.Info("blocked: search and random rejoin ok")
+
+	logger.Info("blocked ok")
 	return nil
 }
